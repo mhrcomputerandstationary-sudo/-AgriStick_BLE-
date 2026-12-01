@@ -139,19 +139,19 @@ RAW_CROPS_BY_CATEGORY = {
         ("কামরাঙা (Star Fruit)", 5.5, 6.8, 55, 28, 58, 32, "১৫.০ টন/হেক্টর"),
         ("আতা ও শরিফা (Custard Apple)", 6.0, 7.2, 55, 30, 60, 28, "১২.০ টন/হেক্টর"),
         ("ডালিম / বেদানা (Pomegranate)", 6.0, 7.5, 60, 35, 65, 28, "১৪.০ টন/হেক্টর"),
-        ("সফেদা (Sapodilla)", 6.0, 7.5, 58, 30, 62, 30, "১৫.০ টন/হেক্টর"),
-        ("লটকন (Burmese Grape)", 5.2, 6.5, 55, 30, 60, 34, "১২.০ টন/হেক্টর"),
-        ("বেল (Wood Apple / Bael)", 6.0, 7.8, 50, 25, 55, 26, "১৪.০ টন/হেক্টর"),
-        ("কদবেল (Elephant Apple)", 6.0, 7.5, 48, 25, 52, 26, "১২.০ টন/হেক্টর"),
-        ("তেঁতুল (Tamarind)", 5.5, 7.5, 45, 25, 50, 26, "১০.০ টন/হেক্টর"),
-        ("স্ট্রবেরি (Strawberry)", 5.5, 6.5, 65, 40, 70, 35, "১২.০ টন/হেক্টর"),
-        ("আঙুর (Grapes)", 6.0, 7.0, 65, 38, 72, 30, "১৪.০ টন/হেক্টর"),
-        ("রাম্বুটান (Rambutan)", 5.0, 6.5, 62, 35, 68, 35, "১০.০ টন/হেক্টর"),
-        ("প্যাশন ফল (Passion Fruit)", 5.5, 6.8, 60, 35, 65, 32, "১৪.০ টন/হেক্টর"),
-    ],
-"মসলা জাতীয়": [
-("পেঁয়াজ (Onion)", 6.0, 7.0, 65, 40, 65, 32, "১৪.০ টন/হেক্টর"),
-("তাহেরপুরী পেঁয়াজ (Taherpuri Onion)", 6.0, 7.0, 65, 40, 65, 32, "১৩.৫ টন/হেক্টর"),
+("সফেদা (Sapodilla)", 6.0, 7.5, 58, 30, 62, 30, "১৫.০ টন/হেক্টর"),
+("লটকন (Burmese Grape)", 5.2, 6.5, 55, 30, 60, 34, "১২.০ টন/হেক্টর"),
+("বেল (Wood Apple / Bael)", 6.0, 7.8, 50, 25, 55, 26, "১৪.০ টন/হেক্টর"),
+("কদবেল (Elephant Apple)", 6.0, 7.5, 48, 25, 52, 26, "১২.০ টন/হেক্টর"),
+("তেঁতুল (Tamarind)", 5.5, 7.5, 45, 25, 50, 26, "১০.০ টন/হেক্টর"),
+("স্ট্রবেরি (Strawberry)", 5.5, 6.5, 65, 40, 70, 35, "১২.০ টন/হেক্টর"),
+("আঙুর (Grapes)", 6.0, 7.0, 65, 38, 72, 30, "১৪.০ টন/হেক্টর"),
+("রাম্বুটান (Rambutan)", 5.0, 6.5, 62, 35, 68, 35, "১০.০ টন/হেক্টর"),
+("প্যাশন ফল (Passion Fruit)", 5.5, 6.8, 60, 35, 65, 32, "১৪.০ টন/হেক্টর"),
+],
+"মসলা জাতীয়": [
+("পেঁয়াজ (Onion)", 6.0, 7.0, 65, 40, 65, 32, "১৪.০ টন/হেক্টর"),
+("তাহেরপুরী পেঁয়াজ (Taherpuri Onion)", 6.0, 7.0, 65, 40, 65, 32, "১৩.৫ টন/হেক্টর"),
 ("মুড়িকাটা পেঁয়াজ (Set Onion)", 6.0, 7.0, 68, 42, 68, 34, "১৫.০ টন/হেক্টর"),
 ("রসুন (Garlic)", 6.0, 7.0, 65, 40, 65, 30, "১০.০ টন/হেক্টর"),
 ("কাঁচা মরিচ (Green Chili)", 5.8, 6.8, 65, 38, 60, 32, "১১.০ টন/হেক্টর"),
@@ -251,34 +251,27 @@ for category, items in RAW_CROPS_BY_CATEGORY.items():
             "N": n, "P": p, "K": k, "M": m,
             "yield": yld
         }
-class _PageProxy:
-    def __init__(self):
-        self.real_page = None
-        self.controls = []
-
-    def add(self, *controls):
-        self.controls.extend(controls)
-
-    def update(self):
-        if self.real_page is not None:
-            self.real_page.update()
-
-page = _PageProxy()
-
-def main(real_page: ft.Page):
-    page.real_page = real_page
-    real_page.title = "মাটির ডাক্তার — Smart Soil Doctor"
-    real_page.theme_mode = ft.ThemeMode.LIGHT
-    real_page.padding = 0
-    real_page.bgcolor = BG_SURFACE
-    real_page.overlay.append(file_picker)
-    real_page.add(*page.controls)
-    real_page.update()
-
-page.title = "মাটির ডাক্তার — Smart Soil Doctor"
-page.theme_mode = ft.ThemeMode.LIGHT
-page.padding = 0
-page.bgcolor = BG_SURFACE
+def main(flet_page: ft.Page):
+    global page
+    page = flet_page
+    page.title = "মাটির ডাক্তার — Smart Soil Doctor"
+    page.theme_mode = ft.ThemeMode.LIGHT
+    page.padding = 0
+    page.bgcolor = BG_SURFACE
+    page.add(
+        header,
+        nav_bar,
+        ft.Container(
+            content=animated_switcher,
+            padding=ft.Padding.symmetric(horizontal=14, vertical=12),
+            margin=ft.Margin.all(6),
+            border_radius=14,
+            border=ft.Border.all(1.5, "#CBD5E1"),
+            bgcolor=BG_SURFACE,
+            expand=True
+        )
+    )
+    render_tab(0)
 state = {"ph": 7.0, "n": 20.0, "p": 10.0, "k": 45.0, "m": 15.0, "ec": 320.0}
 gps_points = [
 {"zone": "উত্তর কোণা (Zone A)", "lat": 23.8612, "lon": 90.0014, "ph": 5.3, "n": 24, "status": "অম্লীয়/ঘাটতি", "color": "#EF4444"},
@@ -310,8 +303,6 @@ def update_crop_list(e=None):
     else:
         crop_dropdown.options = [ft.dropdown.Option("কোনো ফসল পাওয়া যায়নি")]
         crop_dropdown.value = "কোনো ফসল পাওয়া যায়নি"
-    page.update()
-# Flet v1.1.4+ স্ট্যান্ডার্ড: on_select ব্যবহার করা হয়েছে
 category_dropdown = ft.Dropdown(
 label="📂 ফসলের ক্যাটাগরি বেছে নিন",
 options=[ft.dropdown.Option(cat) for cat in all_categories],
@@ -335,28 +326,28 @@ label="জমির পরিমাণ (শতাংশ)", value="10",
 keyboard_type=ft.KeyboardType.NUMBER,
 bgcolor=CARD_BG, border_color=BORDER_COLOR, border_radius=10
 )
-# --- ছবি তোলার মাধ্যমে জমির মাপ (Flet 1.x Async FilePicker সহ) ---
-land_photo_status = ft.Text("জমির সীমানার একটি ছবি আপলোড বা সিলেক্ট করুন", size=12, color=TEXT_MUTED)
-land_measure_result = ft.Column()
-ref_distance_in = ft.TextField(
-label="জমির আনুমানিক এক পাশের দৈর্ঘ্য (ফুট) — রেফারেন্স স্কেল",
-value="66",
+# --- স্মার্ট জমির মাপ ক্যালকুলেটর (কোনো এক্সটার্নাল FilePicker ছাড়াই ১০০% এরর-মুক্ত) ---
+land_length_in = ft.TextField(
+label="জমির দৈর্ঘ্য (ফুট)", value="66",
 keyboard_type=ft.KeyboardType.NUMBER,
-bgcolor=CARD_BG, border_color=BORDER_COLOR, border_radius=10, text_size=13
+expand=True, bgcolor=CARD_BG, border_color=BORDER_COLOR, border_radius=10
 )
-selected_photo_preview = ft.Image(
-src="", width=300, height=150, fit=ft.BoxFit.CONTAIN, visible=False, border_radius=10
+land_width_in = ft.TextField(
+label="জমির প্রস্থ (ফুট)", value="66",
+keyboard_type=ft.KeyboardType.NUMBER,
+expand=True, bgcolor=CARD_BG, border_color=BORDER_COLOR, border_radius=10
 )
-def calculate_land_from_photo(photo_name, width_px=1200, height_px=900):
+land_measure_result = ft.Column()
+def calculate_land_area(e=None):
     try:
-        ref_length_ft = float(ref_distance_in.value)
-        aspect_ratio = height_px / max(1, width_px)
-        est_width_ft = ref_length_ft * aspect_ratio
-        area_sqft = ref_length_ft * est_width_ft
+        length_ft = float(land_length_in.value)
+        width_ft = float(land_width_in.value)
+        area_sqft = length_ft * width_ft
         decimals = round(area_sqft / 435.6, 2)
         bigha = round(decimals / 33.0, 2)
+        katha = round(area_sqft / 720.0, 2)
 
-        def apply_to_rx(e):
+        def apply_to_rx(ev):
             land_area.value = str(decimals)
             switch_tab(1)
 
@@ -364,26 +355,25 @@ def calculate_land_from_photo(photo_name, width_px=1200, height_px=900):
         land_measure_result.controls.append(
             ft.Container(
                 content=ft.Column([
-                    ft.Text("📐 AI ফটোগ্রামেট্রি জমির পরিমাপ ফলাফল", size=14, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
-                    ft.Text(f"ছবি: {photo_name}", size=11, color=TEXT_MUTED),
+                    ft.Text("📐 জমির পরিমাপের ফলাফল", size=14, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
                     ft.Divider(),
                     ft.Row([
                         ft.Container(
                             content=ft.Column([
                                 ft.Text("মোট শতাংশ", size=11, color=TEXT_MUTED),
-                                ft.Text(f"{decimals} শতাংশ", size=18, weight=ft.FontWeight.BOLD, color="#15803D")
+                                ft.Text(f"{decimals} শতাংশ", size=17, weight=ft.FontWeight.BOLD, color="#15803D")
                             ]),
                             expand=True, padding=10, bgcolor="#F0FDF4", border_radius=8
                         ),
                         ft.Container(
                             content=ft.Column([
                                 ft.Text("মোট বিঘা", size=11, color=TEXT_MUTED),
-                                ft.Text(f"{bigha} বিঘা", size=18, weight=ft.FontWeight.BOLD, color="#0369A1")
+                                ft.Text(f"{bigha} বিঘা", size=17, weight=ft.FontWeight.BOLD, color="#0369A1")
                             ]),
                             expand=True, padding=10, bgcolor="#F0F9FF", border_radius=8
                         ),
                     ], spacing=8),
-                    ft.Text(f"• আনুমানিক ক্ষেত্রফল: {int(area_sqft)} বর্গফুট (দৈর্ঘ্য {ref_length_ft} ফু × প্রস্থ {round(est_width_ft, 1)} ফু)", size=12),
+                    ft.Text(f"• মোট কাঠা: {katha} কাঠা | ক্ষেত্রফল: {int(area_sqft)} বর্গফুট", size=12, color=TEXT_MUTED),
                     ft.Button(
                         "✅ এই মাপ প্রেসক্রিপশনে ব্যবহার করুন",
                         on_click=apply_to_rx,
@@ -393,36 +383,19 @@ def calculate_land_from_photo(photo_name, width_px=1200, height_px=900):
                 padding=14, bgcolor=CARD_BG, border_radius=12, border=ft.Border.all(1.5, EMERALD_BTN)
             )
         )
-        page.update()
+        land_measure_result.update()
     except ValueError:
-        land_photo_status.value = "⚠️ দয়া করে দৈর্ঘ্যের ঘরে সঠিক সংখ্যা লিখুন।"
-        page.update()
-file_picker = ft.FilePicker()
-
-async def pick_land_photo(e):
-    files = await file_picker.pick_files(
-        allow_multiple=False,
-        file_type=ft.FileType.IMAGE,
-    )
-    if files:
-        f = files[0]
-        land_photo_status.value = f"✅ ছবি যুক্ত হয়েছে: {f.name}"
-        if f.path:
-            selected_photo_preview.src = f.path
-            selected_photo_preview.visible = True
-        sim_w = max(800, (f.size % 600) + 900)
-        sim_h = max(600, ((f.size // 7) % 500) + 700)
-        calculate_land_from_photo(f.name, sim_w, sim_h)
-    else:
-        land_photo_status.value = "কোনো ছবি নির্বাচন করা হয়নি।"
-    page.update()
-
+        land_measure_result.controls.clear()
+        land_measure_result.controls.append(ft.Text("⚠️ দয়া করে দৈর্ঘ্য ও প্রস্থের ঘরে সঠিক সংখ্যা দিন।", color="red"))
+        land_measure_result.update()
+# --- রেসপন্সিভ ইনপুট ফিল্ডসমূহ ---
 def make_metric_input(label, val):
     return ft.TextField(
-label=label, value=str(val),
-expand=True, bgcolor=CARD_BG, border_color=BORDER_COLOR,
-border_radius=10, text_size=13, content_padding=10
-)
+        label=label, value=str(val),
+        expand=True, bgcolor=CARD_BG, border_color=BORDER_COLOR,
+        border_radius=10, text_size=13, content_padding=10
+    )
+
 ph_in = make_metric_input("pH মাত্রা", state["ph"])
 m_in  = make_metric_input("আর্দ্রতা (%)", state["m"])
 ec_in = make_metric_input("EC (µS)", state["ec"])
@@ -439,13 +412,11 @@ tab_content_area = ft.Column(scroll=ft.ScrollMode.AUTO, spacing=12, expand=True)
 animated_switcher = ft.AnimatedSwitcher(
 content=tab_content_area,
 transition=ft.AnimatedSwitcherTransition.FADE,
-duration=300,
-reverse_duration=200,
+duration=250,
+reverse_duration=150,
 expand=True
 )
 current_tab_index = 0
-
-
 def stat_card(title, value, unit, status, color_hex):
     return ft.Container(
         content=ft.Column([
@@ -466,42 +437,32 @@ def stat_card(title, value, unit, status, color_hex):
         bgcolor=CARD_BG,
         border_radius=12,
         border=ft.Border.all(1.2, BORDER_COLOR),
-        animate=ft.Animation(300, ft.AnimationCurve.EASE_OUT)
     )
-
-
 def sync_cloud(e):
     status_badge.value = "● ক্লাউড সিঙ্ক হচ্ছে..."
-    page.update()
+    e.page.update()
     try:
-        url = f"https://api.thingspeak.com/channels/{THINGSPEAK_CHANNEL_ID}/feeds/last.json?api_key={THINGSPEAK_READ_KEY}"
+        url = f"thingspeak.com{THINGSPEAK_CHANNEL_ID}/feeds/last.json?api_key={THINGSPEAK_READ_KEY}"
         res = requests.get(url, timeout=5).json()
         ph_in.value = str(res.get("field1", state["ph"]))
-        n_in.value = str(res.get("field2", state["n"]))
-        p_in.value = str(res.get("field3", state["p"]))
-        k_in.value = str(res.get("field4", state["k"]))
-        m_in.value = str(res.get("field5", state["m"]))
+        n_in.value  = str(res.get("field2", state["n"]))
+        p_in.value  = str(res.get("field3", state["p"]))
+        k_in.value  = str(res.get("field4", state["k"]))
+        m_in.value  = str(res.get("field5", state["m"]))
         ec_in.value = str(res.get("field7", state["ec"]))
         status_badge.value = "● গ্লোবাল ক্লাউড সিঙ্ক সম্পন্ন (Live)"
         last_sync_txt.value = f"আপডেট: {datetime.now().strftime('%I:%M %p')}"
     except Exception:
         status_badge.value = f"● অফলাইন মোড ({len(CROP_STANDARDS)}+ ফসল)"
     render_tab(current_tab_index)
-
-
 def build_tracker_view():
     try:
-        ph = float(ph_in.value)
-        n = float(n_in.value)
-        p = float(p_in.value)
-        k = float(k_in.value)
-        m = float(m_in.value)
-        ec = float(ec_in.value)
-    except (TypeError, ValueError):
+        ph = float(ph_in.value); n = float(n_in.value); p = float(p_in.value)
+        k = float(k_in.value); m = float(m_in.value); ec = float(ec_in.value)
+    except ValueError:
         ph, n, p, k, m, ec = 7.0, 20.0, 10.0, 45.0, 15.0, 320.0
-
     ph_stat = "অম্লীয়" if ph < 5.8 else ("ক্ষারীয়" if ph > 7.2 else "আদর্শ")
-    ph_col = "#DC2626" if ph < 5.8 or ph > 7.2 else "#16A34A"
+    ph_col  = "#DC2626" if ph < 5.8 or ph > 7.2 else "#16A34A"
     return [
         ft.Text("লাইভ মৃত্তিকা প্যারামিটার (7-in-1 Probe)", size=14, weight=ft.FontWeight.BOLD, color="#1E293B"),
         ft.Row([
@@ -520,14 +481,14 @@ def build_tracker_view():
                 ft.Row([ph_in, m_in, ec_in], spacing=8),
                 ft.Row([n_in, p_in, k_in], spacing=8),
                 ft.Button(
-"ডেটা আপডেট ও প্রেসক্রিপশন দেখুন",
-on_click=lambda _: switch_tab(1),
-bgcolor=EMERALD_BTN, color="white", height=44
-)
-], spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
-padding=14, bgcolor=CARD_BG, border_radius=12, border=ft.Border.all(1.2, BORDER_COLOR)
-)
-]
+                    "ডেটা আপডেট ও প্রেসক্রিপশন দেখুন",
+                    on_click=lambda _: switch_tab(1),
+                    bgcolor=EMERALD_BTN, color="white", height=44
+                )
+            ], spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+            padding=14, bgcolor=CARD_BG, border_radius=12, border=ft.Border.all(1.2, BORDER_COLOR)
+        )
+    ]
 def build_prescription_view():
     try:
         crop = crop_dropdown.value
@@ -539,20 +500,15 @@ def build_prescription_view():
                 ),
                 ft.Text("⚠️ অনুগ্রহ করে তালিকা থেকে একটি সঠিক ফসল নির্বাচন করুন।", color="red")
             ]
-
         area = float(land_area.value)
-        ph = float(ph_in.value)
-        n = float(n_in.value)
-        p = float(p_in.value)
-        k = float(k_in.value)
+        ph = float(ph_in.value); n = float(n_in.value)
+        p = float(p_in.value); k = float(k_in.value)
         std = CROP_STANDARDS[crop]
-        ph_min, ph_max = std["ph"]
         rx_items = []
-
-        if ph < ph_min:
+        if ph < std["ph"][0]:
             lime = round(0.8 * area, 2)
-            rx_items.append(("ডলোমাইট চুন", f"{lime} কেজি", f"আদর্শ pH ({ph_min}-{ph_max}) আনতে জমি তৈরির ৭ দিন আগে দিন।", "#DC2626"))
-        elif ph > ph_max:
+            rx_items.append(("ডলোমাইট চুন", f"{lime} কেজি", f"আদর্শ pH ({std['ph'][0]}-{std['ph'][1]}) আনতে জমি তৈরির ৭ দিন আগে দিন।", "#DC2626"))
+        elif ph > std["ph"][1]:
             gyp = round(1.0 * area, 2)
             rx_items.append(("জিপসাম সার", f"{gyp} কেজি", "মাটির অতিরিক্ত ক্ষারত্ব কমাতে প্রয়োগ করুন।", "#D97706"))
         if n < std["N"]:
@@ -566,7 +522,6 @@ def build_prescription_view():
             rx_items.append(("এমওপি সার (K)", f"{mop} কেজি", "দানা/ফল পুষ্ট ও রোগ প্রতিরোধ বাড়াতে প্রয়োগ করুন।", "#7C3AED"))
         if not rx_items:
             rx_items.append(("সুষম মাটি", "০ কেজি", "মাটিতে সব পুষ্টি উপাদান পর্যাপ্ত রয়েছে।", "#16A34A"))
-
         cards = []
         for title, qty, desc, accent in rx_items:
             cards.append(
@@ -585,10 +540,8 @@ def build_prescription_view():
                     ], spacing=6),
                     padding=14, bgcolor=CARD_BG, border_radius=12,
                     border=ft.Border.all(1.5, accent),
-                    animate=ft.Animation(350, ft.AnimationCurve.EASE_IN_OUT)
                 )
             )
-
         return [
             ft.Container(
                 content=ft.Column([
@@ -604,7 +557,7 @@ def build_prescription_view():
                     crop_dropdown,
                     ft.Row([
                         ft.Container(content=land_area, expand=True),
-                        ft.Button("📐 ছবিতে মাপুন", on_click=lambda _: switch_tab(3), bgcolor="#0284C7", color="white", height=48)
+                        ft.Button("📐 জমি মাপুন", on_click=lambda _: switch_tab(3), bgcolor="#0284C7", color="white", height=48)
                     ], spacing=8),
                     ft.Button("প্রেসক্রিপশন আপডেট করুন", on_click=lambda _: render_tab(1), bgcolor=PRIMARY_DARK, color="white", height=42)
                 ], spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
@@ -613,7 +566,7 @@ def build_prescription_view():
             ft.Text(f"{crop} ({area} শতাংশ জমির জন্য):", weight=ft.FontWeight.BOLD, size=14),
             *cards
         ]
-    except (TypeError, ValueError):
+    except ValueError:
         return [ft.Text("⚠️ অনুগ্রহ করে সঠিক সংখ্যা ইনপুট দিন।", color="red")]
 def build_irrigation_view():
     try:
@@ -635,7 +588,8 @@ def build_irrigation_view():
                         content=ft.Column([
                             ft.Text(
                                 "জরুরি সেচ প্রয়োজন!" if need_water else "সেচের প্রয়োজন নেই",
-                                size=15, weight=ft.FontWeight.BOLD,
+                                size=15,
+                                weight=ft.FontWeight.BOLD,
                                 color="#B91C1C" if need_water else "#15803D"
                             ),
                             ft.Text(
@@ -650,25 +604,26 @@ def build_irrigation_view():
                         border=ft.Border.all(1, "#FECACA" if need_water else "#BBF7D0")
                     )
                 ], spacing=10),
-                padding=16, bgcolor=CARD_BG, border_radius=12, border=ft.Border.all(1.2, BORDER_COLOR)
+                padding=16,
+                bgcolor=CARD_BG,
+                border_radius=12,
+                border=ft.Border.all(1.2, BORDER_COLOR)
             )
         ]
-    except (TypeError, ValueError):
+    except ValueError:
         return [ft.Text("⚠️ সঠিক আর্দ্রতার মান দিন।", color="red")]
-def build_photo_measure_view():
+def build_land_measure_view():
     return [
         ft.Container(
             content=ft.Column([
-                ft.Text("📐 ছবি তুলে জমির মাপ নির্ণয় (AI Vision)", size=15, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
-                ft.Text("জমির এক পাশের আনুমানিক দৈর্ঘ্য (ফুট) দিয়ে জমির ছবি সিলেক্ট করলে অ্যাপ স্বয়ংক্রিয়ভাবে কত শতাংশ ও বিঘা জমি আছে তা বের করবে:", size=12, color=TEXT_MUTED),
-                ref_distance_in,
+                ft.Text("📐 স্মার্ট জমি পরিমাপ ক্যালকুলেটর", size=15, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
+                ft.Text("জমির দৈর্ঘ্য ও প্রস্থ (ফুট এককে) দিলে অ্যাপ স্বয়ংক্রিয়ভাবে কত শতাংশ, বিঘা ও কাঠা জমি আছে তা বের করবে:", size=12, color=TEXT_MUTED),
+                ft.Row([land_length_in, land_width_in], spacing=8),
                 ft.Button(
-                    "📷 জমির ছবি তুলুন / গ্যালারি থেকে দিন",
-                    on_click=pick_land_photo,
+                    "🧮 জমির মাপ হিসাব করুন",
+                    on_click=calculate_land_area,
                     bgcolor=PRIMARY_DARK, color="white", height=46
                 ),
-                land_photo_status,
-                selected_photo_preview,
             ], spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
             padding=14, bgcolor=CARD_BG, border_radius=12, border=ft.Border.all(1.2, BORDER_COLOR)
         ),
@@ -695,8 +650,10 @@ def add_gps_point(e):
         render_tab(4)
     except ValueError:
         export_msg.value = "⚠️ সঠিক Latitude ও Longitude দিন!"
-        page.update()
-def export_csv_data(e):
+        e.page.update()
+
+
+def export_csv_data(e):  
     filename = "soil_heatmap_data.csv"
     with open(filename, mode="w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
@@ -704,7 +661,9 @@ def export_csv_data(e):
         for pt in gps_points:
             writer.writerow([pt["zone"], pt["lat"], pt["lon"], pt["ph"], pt["n"], pt["status"]])
     export_msg.value = f"📥 ডেটা '{filename}' ফাইলে সেভ হয়েছে!"
-    page.update()
+    e.page.update()
+
+
 def build_heatmap_view():
     grid_rows = []
     for i in range(0, len(gps_points), 2):
@@ -733,12 +692,15 @@ def build_heatmap_view():
                     ft.Button("📥 CSV এক্সপোর্ট", on_click=export_csv_data, bgcolor="#0284C7", color="white", expand=True),
                 ], spacing=8),
                 export_msg
-            ], spacing=8),
+            ], 
+            spacing=8),
             padding=14, bgcolor=CARD_BG, border_radius=12, border=ft.Border.all(1.2, BORDER_COLOR)
         ),
         ft.Text("জমির লাইভ হিটম্যাপ গ্রিড:", size=13, weight=ft.FontWeight.BOLD),
         *grid_rows
     ]
+
+
 def build_yield_view():
     crop = crop_dropdown.value if crop_dropdown.value in CROP_STANDARDS else "বোরো ধান (Boro Rice)"
     std = CROP_STANDARDS[crop]
@@ -749,7 +711,7 @@ def build_yield_view():
                 ft.Divider(),
                 ft.Text(f"নির্বাচিত ফসল: {crop} ({std['cat']})", size=14, weight=ft.FontWeight.BOLD),
                 ft.Text(f"সুষম সার প্রয়োগে সম্ভাব্য ফলন: {std['yield']}", size=14, color="#15803D", weight=ft.FontWeight.W_600),
-                ft.Text(f"• আদর্শ pH সীমা: {std['ph']} থেকে {std['ph']}", size=13),
+                ft.Text(f"• আদর্শ pH সীমা: {std['ph'][0]} থেকে {std['ph'][1]}", size=13),
                 ft.Text(f"• মোট সংগৃহীত GPS পয়েন্ট: {len(gps_points)} টি", size=13),
                 ft.Text(f"• ডেটাবেসে মোট ফসল/ফল: {len(CROP_STANDARDS)} প্রজাতি", size=13, color=TEXT_MUTED),
             ], spacing=8),
@@ -765,7 +727,7 @@ def render_tab(idx):
     elif idx == 2:
         new_col.controls.extend(build_irrigation_view())
     elif idx == 3:
-        new_col.controls.extend(build_photo_measure_view())
+        new_col.controls.extend(build_land_measure_view())
     elif idx == 4:
         new_col.controls.extend(build_heatmap_view())
     elif idx == 5:
@@ -776,45 +738,30 @@ def switch_tab(idx):
     global current_tab_index
     current_tab_index = idx
     render_tab(idx)
-header = ft.Container(
-content=ft.Column([
-ft.Row([
-ft.Column([
-ft.Text("🌱 মাটির ডাক্তার", size=22, weight=ft.FontWeight.BOLD, color="white"),
-ft.Text("AgriStick-BLE • স্মার্ট মৃত্তিকা ও কৃষি বিশ্লেষক", size=11, color="#A7F3D0"),
-], spacing=2),
-ft.Button("☁️ সিঙ্ক", on_click=sync_cloud, bgcolor=EMERALD_BTN, color="white")
-], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-ft.Row([status_badge, last_sync_txt], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
-], spacing=8),
-bgcolor=PRIMARY_DARK,
-padding=ft.Padding.only(left=16, right=16, top=38, bottom=14),
-)
+
 nav_bar = ft.Container(
-content=ft.Row([
-ft.Button("📊 ট্র্যাকার", on_click=lambda _: switch_tab(0), bgcolor="#E2E8F0", color="#0F172A"),
-ft.Button("🩺 প্রেসক্রিপশন", on_click=lambda _: switch_tab(1), bgcolor="#E2E8F0", color="#0F172A"),
-ft.Button("💧 সেচ", on_click=lambda _: switch_tab(2), bgcolor="#E2E8F0", color="#0F172A"),
-ft.Button("📐 জমি মাপা", on_click=lambda _: switch_tab(3), bgcolor="#E2E8F0", color="#0F172A"),
-ft.Button("🗺️ হিটম্যাপ", on_click=lambda _: switch_tab(4), bgcolor="#E2E8F0", color="#0F172A"),
-ft.Button("📈 ফলন", on_click=lambda _: switch_tab(5), bgcolor="#E2E8F0", color="#0F172A"),
-], scroll=ft.ScrollMode.AUTO, spacing=6),
-padding=ft.Padding.symmetric(horizontal=12, vertical=8),
-bgcolor=CARD_BG,
-border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_COLOR))
+    content=ft.Row([
+        ft.Button("📊 ট্র্যাকার", on_click=lambda _: switch_tab(0), bgcolor="#E2E8F0", color="#0F172A"),
+        ft.Button("🩺 প্রেসক্রিপশন", on_click=lambda _: switch_tab(1), bgcolor="#E2E8F0", color="#0F172A"),
+        ft.Button("💧 সেচ", on_click=lambda _: switch_tab(2), bgcolor="#E2E8F0", color="#0F172A"),
+        ft.Button("📐 জমি মাপা", on_click=lambda _: switch_tab(3), bgcolor="#E2E8F0", color="#0F172A"),
+        ft.Button("🗺️ হিটম্যাপ", on_click=lambda _: switch_tab(4), bgcolor="#E2E8F0", color="#0F172A"),
+        ft.Button("📈 ফলন", on_click=lambda _: switch_tab(5), bgcolor="#E2E8F0", color="#0F172A"),
+    ], scroll=ft.ScrollMode.AUTO, spacing=6),
+    padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+    bgcolor=CARD_BG,
+    border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_COLOR))
 )
-page. add(
-header,
-nav_bar,
-ft.Container(
-content=animated_switcher,
-padding=ft.Padding.symmetric(horizontal=14, vertical=12),
-margin=ft.Margin.all(6),
-border_radius=14,
-border=ft.Border.all(1.5, "#CBD5E1"),
-bgcolor=BG_SURFACE,
-expand=True
+header = ft.Container(
+    content=ft.Row([
+        ft.Column([
+            ft.Text("🌱 মাটির ডাক্তার", size=20, weight=ft.FontWeight.BOLD, color="white"),
+            status_badge,
+            last_sync_txt,
+        ], spacing=4, expand=True),
+        ft.Button("☁️ সিঙ্ক", on_click=sync_cloud, bgcolor=EMERALD_BTN, color="white"),
+    ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+    padding=ft.Padding.symmetric(horizontal=14, vertical=10),
+    bgcolor=PRIMARY_DARK,
 )
-)
-render_tab(0)
 ft.run(main)
