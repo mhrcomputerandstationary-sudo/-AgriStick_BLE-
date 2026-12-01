@@ -817,4 +817,4 @@ expand=True
 )
 )
 render_tab(0)
-ft.app(target=main)
+ft.run(main)
