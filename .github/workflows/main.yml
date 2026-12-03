@@ -1,9 +1,14 @@
 name: Build Android APK
-on: [push, workflow_dispatch]
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -26,11 +31,21 @@ jobs:
 
       - name: Install dependencies & Build APK
         run: |
-          pip install flet requests
-          flet build apk --project "Matir_Doctor" --product "মাটির ডাক্তার" --yes
+          python -m pip install --upgrade pip
+          pip install --upgrade flet requests
+          flet build apk \
+            --project "Matir_Doctor" \
+            --product "মাটির ডাক্তার" \
+            --org "com.matirdoctor.app" \
+            --yes
+
+      - name: Verify APK build output
+        run: |
+          ls -la build/apk/
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: AgriStick-SoilDoctor-APK
           path: build/apk/*.apk
+          if-no-files-found: error
