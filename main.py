@@ -13,8 +13,8 @@ except Exception:
     fta = None
 
 # ================= ১. ক্লাউড ও সিস্টেম কনফিগারেশন =================
-THINGSPEAK_CHANNEL_ID = "YOUR_CHANNEL_ID"
-THINGSPEAK_READ_KEY = "YOUR_READ_API_KEY"
+THINGSPEAK_CHANNEL_ID = "3615369"
+THINGSPEAK_READ_KEY = "RD1M3TOHPYX1CPPP"
 
 PRIMARY_DARK = "#071E14"
 PRIMARY_ACCENT = "#15803D"
