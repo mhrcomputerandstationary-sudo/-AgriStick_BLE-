@@ -1,11 +1,13 @@
 import asyncio
 import csv
+import io
 from datetime import datetime
 import json
 import os
 import urllib.parse
 import flet as ft
-import requests
+import math
+from cloud import fetch_latest, LIMITS
 
 try:
     fta = __import__("flet_audio")
@@ -13,16 +15,22 @@ except Exception:
     fta = None
 
 # ================= ১. ক্লাউড ও সিস্টেম কনফিগারেশন =================
-THINGSPEAK_CHANNEL_ID = "3615369"
-THINGSPEAK_READ_KEY = "RD1M3TOHPYX1CPPP"
+# Configuration kept in cloud_config.json (private project).
+def load_cloud_config():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cloud_config.json")
+    with open(path, encoding="utf-8") as f:
+        config = json.load(f)
+    return str(config["channel_id"]), str(config.get("read_key", ""))
 
-PRIMARY_DARK = "#071E14"
-PRIMARY_ACCENT = "#15803D"
-EMERALD_BTN = "#10B981"
-BG_SURFACE = "#EEFBF3"
+THINGSPEAK_CHANNEL_ID, THINGSPEAK_READ_KEY = load_cloud_config()
+
+PRIMARY_DARK = "#173D34"
+PRIMARY_ACCENT = "#247354"
+EMERALD_BTN = "#247354"
+BG_SURFACE = "#F3F6F4"
 CARD_BG = "#FFFFFF"
-BORDER_COLOR = "#CBD5E1"
-TEXT_MUTED = "#475569"
+BORDER_COLOR = "#DBE5E0"
+TEXT_MUTED = "#52675F"
 
 HECTARE_TO_SHOTOK = 247.105
 BENGALI_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
@@ -33,21 +41,8 @@ CSV_DB_FILE = os.path.join(APP_DIR, "crops_database.csv")
 STATE_FILE = os.path.join(APP_DIR, "soil_state.json")
 
 
-def resolve_logo_src() -> str:
-    candidates = [
-        "asset/icon.png",
-        os.path.join(APP_DIR, "asset", "icon.png"),
-        "assets/icon.png",
-        os.path.join(APP_DIR, "assets", "icon.png"),
-        "icon.png",
-    ]
-    for path in candidates:
-        if os.path.exists(path):
-            return "asset/icon.png" if path.endswith(os.path.join("asset", "icon.png")) or path == "asset/icon.png" else path
-    return "asset/icon.png"
-
-
-LOGO_SRC = resolve_logo_src()
+# Flet resolves assets relative to the explicit assets_dir below.
+LOGO_SRC = "icon.png"
 
 
 def to_bn_digits(val) -> str:
@@ -57,7 +52,8 @@ def to_bn_digits(val) -> str:
 def parse_num(raw: str, default: float) -> float:
     try:
         cleaned = (raw or "").strip().translate(BENGALI_DIGITS)
-        return float(cleaned)
+        value = float(cleaned)
+        return value if math.isfinite(value) else default
     except ValueError:
         return default
 
@@ -94,7 +90,7 @@ def load_crops_from_csv(csv_path: str):
     standards_dict = {}
 
     # সম্ভাব্য পাথ চেক (Android APK বা Desktop উভয় ক্ষেত্রেই যেন ফাইল খুঁজে পায়)
-    possible_paths = [csv_path, "crops_database.csv", os.path.join("assets", "crops_database.csv")]
+    possible_paths = [csv_path, "crops_database.csv", os.path.join(APP_DIR, "assets", "crops_database.csv"), os.path.join("assets", "crops_database.csv")]
     target_file = next((p for p in possible_paths if os.path.exists(p)), None)
 
     if target_file:
@@ -135,7 +131,7 @@ def load_crops_from_csv(csv_path: str):
 
 CATEGORY_NAMES, CROP_STANDARDS = load_crops_from_csv(CSV_DB_FILE)
 
-state = {"ph": 7.0, "n": 20.0, "p": 10.0, "k": 45.0, "m": 15.0, "ec": 320.0}
+state = {"ph": 7.0, "n": 20.0, "p": 10.0, "k": 45.0, "m": 15.0, "ec": 320.0, "t": None}
 
 gps_points = [
     {"zone": "উত্তর কোণা (Zone A)", "lat": 23.8612, "lon": 90.0014, "ph": 5.3, "n": 24, "status": "অম্লীয়/ঘাটতি", "color": "#EF4444"},
@@ -173,6 +169,8 @@ def make_logo_image(size: int, radius: float, icon_size: int, icon_color: str) -
 async def main(flet_page: ft.Page):
     page = flet_page
 
+    source_mode = {"name": "demo", "entry": None, "stamp": None, "busy": False, "auto": os.environ.get("MATIR_TEST_MODE") != "1"}
+
     # ================= Android ভয়েস ও অ্যালার্ম অডিও প্লেয়ার =================
     voice_player = None
     chime_player = None
@@ -190,21 +188,25 @@ async def main(flet_page: ft.Page):
             voice_player = None
             chime_player = None
 
-    def play_mobile_bangla_voice(text: str):
-        if not text or not text.strip() or voice_player is None or chime_player is None:
+    async def play_voice_async(text: str):
+        if not text or voice_player is None or chime_player is None:
             return
         try:
-            chime_player.play()
+            await chime_player.play()
             encoded = urllib.parse.quote(text[:195])
-            tts_url = f"https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=bn&q={encoded}"
-            voice_player.src = tts_url
-            voice_player.play()
+            voice_player.src = f"https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=bn&q={encoded}"
             page.update()
+            await voice_player.play()
         except Exception:
             pass
 
+    def play_mobile_bangla_voice(text: str):
+        page.run_task(play_voice_async, text)
+
     # ================= ১. SPLASH SCREEN ANIMATION =================
     page.title = "মাটির ডাক্তার"
+    page.fonts = {"Noto Bengali": "NotoSansBengali-Regular.ttf"}
+    page.theme = ft.Theme(font_family="Noto Bengali", color_scheme_seed=PRIMARY_ACCENT)
     page.bgcolor = "#041A10"
     page.padding = 0
     page.horizontal_alignment = ft.CrossAxisAlignment.CENTER
@@ -330,7 +332,7 @@ async def main(flet_page: ft.Page):
     page.clean()
 
     # ================= মূল অ্যাপ শুরু =================
-    page.title = "মাটির ডাক্তার — Smart Soil Doctor"
+    page.title = "মাটির ডাক্তার — Smart Soil Doctor v2.2"
     page.theme_mode = ft.ThemeMode.LIGHT
     page.padding = 0
     page.bgcolor = BG_SURFACE
@@ -449,6 +451,35 @@ async def main(flet_page: ft.Page):
     n_in = make_metric_input("N (mg/kg)", state["n"])
     p_in = make_metric_input("P (mg/kg)", state["p"])
     k_in = make_metric_input("K (mg/kg)", state["k"])
+    t_in = make_metric_input("তাপমাত্রা (°C)", "")
+    metric_fields = {"ph": ph_in, "n": n_in, "p": p_in, "k": k_in,
+                     "m": m_in, "t": t_in, "ec": ec_in}
+
+    def select_manual(e=None):
+        source_mode["name"] = "manual"
+        source_mode["auto"] = False
+        auto_switch.value = False
+        tracker_auto_switch.value = False
+        status_badge.value = "● ম্যানুয়াল ডেটা · Auto sync বন্ধ"
+        last_sync_txt.value = "সেন্সর ডেটা নয়"
+        page.update()
+
+    for field in metric_fields.values():
+        field.on_change = select_manual
+
+    def validate_manual():
+        for name, control in metric_fields.items():
+            if name == "t" and not str(control.value or "").strip():
+                continue
+            val = parse_num(control.value, float("nan"))
+            lo, hi = LIMITS[name]
+            if not math.isfinite(val) or not lo <= val <= hi:
+                control.error_text = "সঠিক মান দিন"
+                page.update()
+                return False
+            control.error_text = None
+        return True
+
 
     def calculate_missing_details(std: dict) -> list[dict]:
         n_val = parse_num(n_in.value, 20.0)
@@ -505,7 +536,6 @@ async def main(flet_page: ft.Page):
         bgcolor="#991B1B",
         duration=5000,
     )
-    _attach_service_or_overlay(page, snack_bar)
 
     alarm_banner = ft.Container(
         content=ft.Row(
@@ -533,6 +563,9 @@ async def main(flet_page: ft.Page):
     )
 
     def check_soil_alarm(speak: bool = True, force_speak: bool = False):
+        if source_mode["name"] == "demo":
+            alarm_banner.visible = False
+            return
         selected_crop = (
             crop_dropdown.value if crop_dropdown.value in CROP_STANDARDS else default_crop
         )
@@ -555,32 +588,31 @@ async def main(flet_page: ft.Page):
         now_str = datetime.now().strftime("%I:%M:%S %p")
         alarm_status_txt.value = alert_banner_text
         alarm_meta_txt.value = f"সতর্কতা নোটিফিকেশন • {to_bn_digits(now_str)}"
-        alarm_banner.visible = True
+        alarm_banner.visible = current_tab_index not in (1, 8)
         if speak and (force_speak or last_spoken_alert["msg"] != spoken_text):
             last_spoken_alert["msg"] = spoken_text
             snack_txt.value = f"🚨 {alert_banner_text}"
-            snack_bar.open = True
+            if not snack_bar.open:
+                page.show_dialog(snack_bar)
             play_mobile_bangla_voice(spoken_text)
+        last_spoken_alert["msg"] = spoken_text
         if alarm_banner.page:
             alarm_banner.update()
         page.update()
-
-    async def periodic_alarm_watcher():
-        while True:
-            await asyncio.sleep(15)
-            check_soil_alarm(speak=False)
 
     zone_in = ft.TextField(label="জমির অংশের নাম", value="পূর্ব কোণা (Zone D)", bgcolor=CARD_BG, border_color=BORDER_COLOR, border_radius=10)
     lat_in = ft.TextField(label="Latitude", value="23.8618", expand=True, bgcolor=CARD_BG, border_color=BORDER_COLOR, border_radius=10)
     lon_in = ft.TextField(label="Longitude", value="90.0025", expand=True, bgcolor=CARD_BG, border_color=BORDER_COLOR, border_radius=10)
     export_msg = ft.Text("", size=12, color=PRIMARY_ACCENT, weight=ft.FontWeight.BOLD)
+    file_picker = ft.FilePicker()
+    _attach_service_or_overlay(page, file_picker)
     status_badge = ft.Text(
-        f"● অফলাইন BLE ({len(CROP_STANDARDS)} টি ফসল CSV থেকে লোড)",
-        color="#A7F3D0",
-        size=10,
+        "● নমুনা ডেটা · সেন্সর সংযোগ বাকি",
+        color="#D8F1E4",
+        size=11,
         weight=ft.FontWeight.W_600,
     )
-    last_sync_txt = ft.Text(f"আপডেট: {datetime.now().strftime('%I:%M %p')}", color="#CBD5E1", size=10)
+    last_sync_txt = ft.Text("সেন্সর আপডেট: —", color="#CBD5E1", size=10)
     current_tab_index = 0
     tab_content_area = ft.Column(scroll=ft.ScrollMode.AUTO, spacing=10, expand=True)
     animated_switcher = ft.AnimatedSwitcher(
@@ -657,201 +689,212 @@ async def main(flet_page: ft.Page):
         ]
         land_measure_result.update()
 
-    def sync_cloud(e):
-        status_badge.value = "● ক্লাউড সিঙ্ক হচ্ছে..."
+    async def sync_cloud(e=None):
+        if source_mode["busy"]:
+            return
+        source_mode["busy"] = True
+        status_badge.value = "● ThingSpeak সংযোগ হচ্ছে…"
         page.update()
         try:
-            url = f"https://api.thingspeak.com/channels/{THINGSPEAK_CHANNEL_ID}/feeds/last.json?api_key={THINGSPEAK_READ_KEY}"
-            res = requests.get(url, timeout=5).json()
-            ph_in.value = str(res.get("field1", state["ph"]))
-            n_in.value = str(res.get("field2", state["n"]))
-            p_in.value = str(res.get("field3", state["p"]))
-            k_in.value = str(res.get("field4", state["k"]))
-            m_in.value = str(res.get("field5", state["m"]))
-            ec_in.value = str(res.get("field7", state["ec"]))
-            status_badge.value = "● ক্লাউড সিঙ্ক সম্পন্ন (Live)"
-            last_sync_txt.value = f"আপডেট: {datetime.now().strftime('%I:%M %p')}"
+            readings, stamp, age, entry = await asyncio.to_thread(
+                fetch_latest, THINGSPEAK_CHANNEL_ID, THINGSPEAK_READ_KEY)
+            # If editing starts during background request, preserve manual input.
+            if e is None and not source_mode["auto"]:
+                return
+            new_entry = source_mode["entry"] != entry
+            for key, control in metric_fields.items():
+                value = readings[key]
+                control.value = "" if value is None else f"{value:g}"
+                control.error_text = None
+            source_mode.update(name="cloud", entry=entry, stamp=stamp)
+            status_badge.value = ("● ক্লাউড · পুরোনো রিডিং" if age > 300
+                                  else "● ক্লাউড · সর্বশেষ রিডিং")
+            last_sync_txt.value = f"সেন্সর: {stamp.astimezone().strftime('%d/%m %H:%M:%S')}"
+            check_soil_alarm(speak=new_entry and age <= 300)
+            if (new_entry or e is not None) and current_tab_index in (0, 1, 2, 3, 6, 7):
+                render_tab(current_tab_index)
         except Exception:
-            status_badge.value = f"● অফলাইন মোড ({len(CROP_STANDARDS)} টি ফসল)"
-            last_sync_txt.value = f"আপডেট: {datetime.now().strftime('%I:%M %p')}"
-        check_soil_alarm(speak=True, force_speak=True)
-        render_tab(current_tab_index)
+            status_badge.value = ("● সংযোগ ব্যর্থ · আগের ডেটা" if source_mode["name"] == "cloud"
+                                  else "● সংযোগ ব্যর্থ · নমুনা/ম্যানুয়াল")
+        finally:
+            source_mode["busy"] = False
+            page.update()
 
-    def stat_card(title, value, unit, status, color_hex):
+    async def toggle_auto(e):
+        source_mode["auto"] = bool(e.control.value)
+        auto_switch.value = source_mode["auto"]
+        tracker_auto_switch.value = source_mode["auto"]
+        page.update()
+        if source_mode["auto"]:
+            await sync_cloud(e)
+
+    auto_switch = ft.Switch(value=source_mode["auto"], on_change=toggle_auto, active_color=PRIMARY_ACCENT)
+    tracker_auto_switch = ft.Switch(value=source_mode["auto"], on_change=toggle_auto, active_color=PRIMARY_ACCENT)
+
+    async def periodic_cloud():
+        # This polling loop runs ONLY on the phone/PC, never on the ESP32.
+        while True:
+            if source_mode["auto"]:
+                await sync_cloud()
+            await asyncio.sleep(20)
+
+    def stat_card(title, value, unit, status, color_hex, icon=None):
         return ft.Container(
-            content=ft.Column(
-                [
-                    ft.Text(
-                        title,
-                        size=10,
-                        color=TEXT_MUTED,
-                        weight=ft.FontWeight.W_600,
-                        max_lines=1,
-                        no_wrap=True,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                    ),
-                    ft.Text(
-                        str(value),
-                        size=14,
-                        weight=ft.FontWeight.BOLD,
-                        color="#0F172A",
-                        max_lines=1,
-                        no_wrap=True,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                    ),
-                    (
-                        ft.Text(
-                            unit,
-                            size=9,
-                            color=TEXT_MUTED,
-                            max_lines=1,
-                            no_wrap=True,
-                            overflow=ft.TextOverflow.ELLIPSIS,
-                        )
-                        if unit
-                        else ft.Container(height=0)
-                    ),
+            content=ft.Column([
+                (ft.Row([
                     ft.Container(
-                        content=ft.Text(
-                            status,
-                            size=9,
-                            color=color_hex,
-                            weight=ft.FontWeight.BOLD,
-                            max_lines=1,
-                            no_wrap=True,
-                            overflow=ft.TextOverflow.ELLIPSIS,
-                        ),
-                        bgcolor=f"{color_hex}18",
-                        padding=ft.Padding.symmetric(horizontal=5, vertical=2),
-                        border_radius=5,
-                    ),
-                ],
-                spacing=2,
-            ),
-            expand=True,
-            padding=7,
-            bgcolor=CARD_BG,
-            border_radius=12,
-            border=ft.Border.all(1.2, BORDER_COLOR),
+                        content=ft.Icon(icon, size=18, color=color_hex),
+                        bgcolor="#EDF4F0", border_radius=10, padding=8),
+                    ft.Text(title, size=12, color=TEXT_MUTED, weight=ft.FontWeight.W_600, expand=True),
+                ], spacing=8) if icon is not None else
+                 ft.Text(title, size=11, color=TEXT_MUTED, weight=ft.FontWeight.W_600)),
+                ft.Text(str(value), size=24 if icon is not None else 17, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
+                ft.Text(unit or " ", size=11, color=TEXT_MUTED),
+                ft.Text(status, color=color_hex, size=11, weight=ft.FontWeight.W_600),
+            ], spacing=5),
+            bgcolor=CARD_BG, padding=12, border_radius=16,
+            border=ft.Border.all(1, BORDER_COLOR), expand=True,
         )
 
-    def build_home_grid():
-        ph_val = parse_num(ph_in.value, 7.0)
-        m_val = parse_num(m_in.value, 15.0)
-        crop_short = (crop_dropdown.value or "বোরো ধান").split(" (")[0]
-        quick_strip = ft.Container(
-            content=ft.Row(
-                [
-                    ft.Text(f"🌱 {crop_short}", size=11, weight=ft.FontWeight.BOLD, color="#065F46", max_lines=1, no_wrap=True, overflow=ft.TextOverflow.ELLIPSIS),
-                    ft.Text(f"pH: {ph_val}", size=11, weight=ft.FontWeight.BOLD, color="#0F172A", max_lines=1, no_wrap=True),
-                    ft.Text(f"আর্দ্রতা: {m_val}%", size=11, weight=ft.FontWeight.BOLD, color="#0369A1", max_lines=1, no_wrap=True),
-                ],
-                alignment=ft.MainAxisAlignment.SPACE_AROUND,
-            ),
-            bgcolor="#DCFCE7",
-            padding=ft.Padding.symmetric(horizontal=8, vertical=6),
-            border_radius=10,
-            border=ft.Border.all(1, "#86EFAC"),
-        )
-        sky_tile_style = {
-            "gradient": ft.LinearGradient(
-                begin=ft.Alignment(0, -1),
-                end=ft.Alignment(0, 1),
-                colors=["#38BDF8", "#BAE6FD", "#E0F2FE"],
-            ),
-            "border": ft.Border.all(1.8, "#0C4A6E"),
-        }
+    def source_label():
+        if source_mode["name"] == "cloud":
+            return "ThingSpeak • শেষ সংরক্ষিত সেন্সর রিডিং"
+        if source_mode["name"] == "manual":
+            return "ম্যানুয়ালি দেওয়া মান"
+        return "নমুনা ডেটা — প্রকৃত সেন্সর রিডিং নয়"
 
-        def sky_grid_tile(title, icon_data, tab_idx, icon_color="#0C4A6E"):
-            return ft.Container(
-                content=ft.Container(
-                    content=ft.Row(
-                        [
-                            ft.Icon(icon_data, size=16, color=icon_color),
-                            ft.Text(
-                                title,
-                                size=15,
-                                weight=ft.FontWeight.BOLD,
-                                color="#0F172A",
-                                max_lines=1,
-                                no_wrap=True,
-                                overflow=ft.TextOverflow.ELLIPSIS,
-                            ),
-                        ],
-                        spacing=4,
-                        alignment=ft.MainAxisAlignment.CENTER,
-                    ),
-                    bgcolor="#E6FFFFFF",
-                    padding=ft.Padding.symmetric(horizontal=4, vertical=6),
-                    border_radius=14,
-                    alignment=ft.Alignment(0, 0),
-                ),
-                height=96,
-                expand=True,
-                padding=6,
-                border_radius=12,
-                on_click=lambda _, idx=tab_idx: switch_tab(idx),
-                **sky_tile_style,
-            )
-
-        return [
-            quick_strip,
-            ft.Row([sky_grid_tile("ট্র্যাকার", ft.Icons.SHOW_CHART, 1, "#0369A1"), sky_grid_tile("প্রেসক্রিপশন", ft.Icons.MEDICAL_SERVICES, 2, "#0F766E")], spacing=8),
-            ft.Row([sky_grid_tile("সেচ", ft.Icons.WATER_DROP, 3, "#0284C7"), sky_grid_tile("জমি মাপা", ft.Icons.SQUARE_FOOT, 4, "#0C4A6E")], spacing=8),
-            ft.Row([sky_grid_tile("হিটম্যাপ", ft.Icons.MAP, 5, "#0369A1"), sky_grid_tile("ফলন", ft.Icons.ANALYTICS, 6, "#1D4ED8")], spacing=8),
-            ft.Container(
-                content=ft.Row(
-                    [
-                        ft.Icon(ft.Icons.VERIFIED_USER, size=20, color="#0C4A6E"),
-                        ft.Text("আদর্শ মান", size=17, weight=ft.FontWeight.BOLD, color="#0F172A", max_lines=1, no_wrap=True),
-                    ],
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    spacing=6,
-                ),
-                height=50,
-                border_radius=12,
-                on_click=lambda _: switch_tab(7),
-                **sky_tile_style,
-            ),
-        ]
-
-    def build_tracker_view():
+    def reading_cards():
         ph = parse_num(ph_in.value, 7.0)
+        m = parse_num(m_in.value, 15.0)
+        ec = parse_num(ec_in.value, 320.0)
         n = parse_num(n_in.value, 20.0)
         p = parse_num(p_in.value, 10.0)
         k = parse_num(k_in.value, 45.0)
-        m = parse_num(m_in.value, 15.0)
-        ec = parse_num(ec_in.value, 320.0)
-        ph_stat = "অম্লীয়" if ph < 5.8 else ("ক্ষারীয়" if ph > 7.2 else "আদর্শ")
-        ph_col = "#DC2626" if ph < 5.8 or ph > 7.2 else "#16A34A"
-        n_val_txt, n_unit_txt = nutrient_mgkg_to_farmer_unit(n)
-        p_val_txt, p_unit_txt = nutrient_mgkg_to_farmer_unit(p)
-        k_val_txt, k_unit_txt = nutrient_mgkg_to_farmer_unit(k)
+        t = parse_num(t_in.value, float("nan"))
+        std = CROP_STANDARDS.get(crop_dropdown.value, CROP_STANDARDS[default_crop])
+        green, amber, blue = "#247354", "#B56B16", "#267FA2"
+        def shown(value):
+            return f"{value:g}" if math.isfinite(value) else "—"
+        def nutrient(title, v, target, icon, tint):
+            return stat_card(title, shown(v), "mg/kg", "ঘাটতি" if v < target else "পর্যাপ্ত",
+                             amber if v < target else tint, icon)
+        return [
+            ft.Row([
+                stat_card("আর্দ্রতা", shown(m), "%", "কম" if m < std["M"] else "পর্যাপ্ত",
+                          blue, ft.Icons.WATER_DROP),
+                stat_card("তাপমাত্রা", shown(t), "°C", "রিডিং নেই" if not math.isfinite(t) else "মাটির তাপমাত্রা",
+                          "#C47742", ft.Icons.THERMOSTAT),
+            ], spacing=10),
+            ft.Row([
+                stat_card("pH মাত্রা", shown(ph), "pH", "আদর্শ" if std["ph"][0] <= ph <= std["ph"][1]
+                          else ("অম্লীয়" if ph < std["ph"][0] else "ক্ষারীয়"),
+                          green if std["ph"][0] <= ph <= std["ph"][1] else amber, ft.Icons.SCIENCE),
+                stat_card("পরিবাহিতা", shown(ec), "µS/cm", "EC", "#666BA5", ft.Icons.BOLT),
+            ], spacing=10),
+            ft.Row([
+                nutrient("নাইট্রোজেন · N", n, std["N"], ft.Icons.SPA, green),
+                nutrient("ফসফরাস · P", p, std["P"], ft.Icons.SCIENCE, "#A06436"),
+            ], spacing=10),
+            ft.Row([nutrient("পটাশিয়াম · K", k, std["K"], ft.Icons.GRASS, "#7563A9")], spacing=10),
+        ]
 
-        def on_tracker_save(_):
+    def tool_tile(title, subtitle, icon, idx):
+        return ft.Container(
+            content=ft.Row([
+                ft.Container(content=ft.Icon(icon, color=PRIMARY_ACCENT, size=22),
+                             bgcolor="#E4F0E9", padding=10, border_radius=11),
+                ft.Column([
+                    ft.Text(title, weight=ft.FontWeight.BOLD, size=13, color=PRIMARY_DARK),
+                    ft.Text(subtitle, size=10, color=TEXT_MUTED),
+                ], spacing=2, expand=True),
+                ft.Icon(ft.Icons.CHEVRON_RIGHT, color=TEXT_MUTED, size=16),
+            ], spacing=8),
+            padding=11, border_radius=14, bgcolor=CARD_BG,
+            border=ft.Border.all(1, BORDER_COLOR), on_click=lambda _: switch_tab(idx),
+        )
+
+    def build_home_grid():
+        return [
+            ft.Container(
+                content=ft.Column([
+                    ft.Text("মাটির বর্তমান অবস্থা", size=21, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
+                    ft.Text(source_label(), size=12, color=TEXT_MUTED),
+                    ft.Row([ft.Icon(ft.Icons.ECO, color=PRIMARY_ACCENT, size=18),
+                            ft.Text((crop_dropdown.value or default_crop), size=12, expand=True),
+                            ft.TextButton("ফসল বদলান", on_click=lambda _: switch_tab(2))], spacing=6),
+                    ft.Row([ft.Text("Auto cloud sync", size=12, expand=True), auto_switch]),
+                ], spacing=4),
+                padding=14, bgcolor="#FFFFFF", border_radius=17, border=ft.Border.all(1,BORDER_COLOR),
+            ),
+            ft.Text("৭টি সেন্সর রিডিং", size=16, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
+            *reading_cards(),
+            ft.Text("কৃষি সহায়িকা", size=17, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
+            tool_tile("সেন্সর ট্র্যাকার", "৭টি রিডিং ও ক্লাউড সিঙ্ক", ft.Icons.SHOW_CHART, 1),
+            tool_tile("ডিজিটাল প্রেসক্রিপশন", "ফসল ও জমির ভিত্তিতে হিসাব", ft.Icons.MEDICAL_SERVICES, 2),
+            tool_tile("সেচ নির্দেশিকা", "আর্দ্রতার ঘাটতি", ft.Icons.WATER_DROP, 3),
+            tool_tile("জমির মাপ", "শতাংশ, কাঠা ও বিঘা", ft.Icons.SQUARE_FOOT, 4),
+            tool_tile("GPS হিটম্যাপ", "জমির বিভিন্ন জোন", ft.Icons.MAP, 5),
+            tool_tile("ফলন ও রিপোর্ট", "আনুমানিক ফলন ও CSV", ft.Icons.ANALYTICS, 6),
+            tool_tile("ফসলের আদর্শ মান", f"{len(CROP_STANDARDS)}টি ফসলের ডাটাবেজ", ft.Icons.VERIFIED_USER, 7),
+            tool_tile("ম্যানুয়াল ডেটা", "নিজে রিডিং লিখুন", ft.Icons.EDIT_NOTE, 8),
+        ]
+
+    # ================= Sensor tracker (read-only) =================
+    def build_tracker_view():
+        return [
+            ft.Container(
+                content=ft.Column([
+                    ft.Text("সেন্সর ট্র্যাকার", size=22, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
+                    ft.Text(source_label(), size=12, color=TEXT_MUTED),
+                    ft.Row([
+                        ft.Text("Auto cloud sync", size=12, color=PRIMARY_DARK, expand=True),
+                        tracker_auto_switch,
+                    ], spacing=8),
+                    ft.Button(
+                        "সেন্সর ডেটা রিফ্রেশ করুন",
+                        icon=ft.Icons.CLOUD_SYNC,
+                        on_click=sync_cloud,
+                        bgcolor=PRIMARY_ACCENT, color="white", height=44,
+                    ),
+                ], spacing=7, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+                padding=14, bgcolor=CARD_BG, border_radius=17,
+                border=ft.Border.all(1, BORDER_COLOR),
+            ),
+            ft.Text("৭টি সেন্সর রিডিং", size=16, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
+            *reading_cards(),
+        ]
+
+    # Manual data entry is independently accessible from More, not in Tracker or Rx.
+    def build_manual_input_view():
+        def save_manual_readings(_):
+            select_manual()
+            if not validate_manual():
+                return
             check_soil_alarm(speak=True, force_speak=True)
-            switch_tab(2)
+            switch_tab(1)
 
         return [
-            ft.Text("লাইভ মৃত্তিকা প্যারামিটার (7-in-1 Probe)", size=13, weight=ft.FontWeight.BOLD, color="#1E293B"),
-            ft.Row([stat_card("মাটির pH", ph, "pH", ph_stat, ph_col), stat_card("আর্দ্রতা", m, "%", "সেচ জরুরি" if m < 30 else "স্বাভাবিক", "#D97706" if m < 30 else "#16A34A"), stat_card("লবণাক্ততা", ec, "µS", "নিরাপদ" if ec < 2000 else "বেশি", "#16A34A")], spacing=6),
-            ft.Row([stat_card("নাইট্রোজেন", n_val_txt, n_unit_txt, "ঘাটতি" if n < 50 else "পর্যাপ্ত", "#DC2626" if n < 50 else "#16A34A"), stat_card("ফসফরাস", p_val_txt, p_unit_txt, "ঘাটতি" if p < 25 else "পর্যাপ্ত", "#DC2626" if p < 25 else "#16A34A"), stat_card("পটাশিয়াম", k_val_txt, k_unit_txt, "ঘাটতি" if k < 45 else "পর্যাপ্ত", "#D97706" if k < 45 else "#16A34A")], spacing=6),
             ft.Container(
-                content=ft.Column(
-                    [
-                        ft.Text("ম্যানুয়াল / ব্লুটুথ ডেটা ইনপুট", size=13, weight=ft.FontWeight.BOLD, color="#0F172A"),
-                        ft.Row([ph_in, m_in, ec_in], spacing=6),
-                        ft.Row([n_in, p_in, k_in], spacing=6),
-                        ft.Button("ডেটা আপডেট ও প্রেসক্রিপশন দেখুন", on_click=on_tracker_save, bgcolor=EMERALD_BTN, color="white", height=44),
-                    ],
-                    spacing=8,
-                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-                ),
-                padding=12,
-                bgcolor=CARD_BG,
-                border_radius=12,
-                border=ft.Border.all(1.2, BORDER_COLOR),
+                content=ft.Column([
+                    ft.Text("ম্যানুয়াল ডেটা ইনপুট", size=20, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
+                    ft.Text("মান বদলালে Auto sync বন্ধ থাকবে। নমুনা থেকে শুরু করলে সব মান বাস্তব রিডিং দিয়ে পূরণ করুন।", size=11, color=TEXT_MUTED),
+                    ft.Row([m_in, t_in], spacing=8),
+                    ft.Row([ph_in, ec_in], spacing=8),
+                    ft.Row([n_in, p_in, k_in], spacing=6),
+                    ft.Button("ডেটা আপডেট ও ট্র্যাকার দেখুন", on_click=save_manual_readings,
+                              bgcolor=EMERALD_BTN, color="white", height=44),
+                ], spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+                padding=14, bgcolor=CARD_BG, border_radius=16,
+                border=ft.Border.all(1, BORDER_COLOR),
             ),
+            ft.Container(content=ft.Column([
+                ft.Text("পুরোনো প্রতি শতাংশ রূপান্তর (আনুমানিক)", size=13, weight=ft.FontWeight.W_600, color=PRIMARY_DARK),
+                ft.Text("N: %s %s  ·  P: %s %s  ·  K: %s %s" % (
+                    *nutrient_mgkg_to_farmer_unit(parse_num(n_in.value, 20)),
+                    *nutrient_mgkg_to_farmer_unit(parse_num(p_in.value, 10)),
+                    *nutrient_mgkg_to_farmer_unit(parse_num(k_in.value, 45))), size=11, color=TEXT_MUTED),
+                ft.Text("মাটির ভর অনুমাননির্ভর; সার ডোজ নয়।", size=10, color=TEXT_MUTED),
+            ], spacing=5), bgcolor="#E7F0EB", padding=12, border_radius=12),
         ]
 
     def build_prescription_view():
@@ -938,7 +981,7 @@ async def main(flet_page: ft.Page):
             )
             for title, qty, desc, accent in rx_items
         ]
-        return [selector_box, ft.Text(f"{crop} ({area} শতাংশ জমির জন্য সুপারিশ):", weight=ft.FontWeight.BOLD, size=12, color="#0F172A"), *cards]
+        return [selector_box, ft.Text(source_label(), size=11, color=TEXT_MUTED), ft.Text("পুরোনো সূত্রভিত্তিক আনুমানিক হিসাব; মাঠে সার প্রয়োগের আগে মাটি পরীক্ষা ও কৃষি বিশেষজ্ঞের পরামর্শ নিন।", size=11, color="#965B15"), ft.Text(f"{crop} ({area} শতাংশ জমির জন্য সুপারিশ):", weight=ft.FontWeight.BOLD, size=12, color="#0F172A"), *cards]
 
     def build_irrigation_view():
         crop = crop_dropdown.value if crop_dropdown.value in CROP_STANDARDS else default_crop
@@ -969,6 +1012,7 @@ async def main(flet_page: ft.Page):
                         ft.Text(f"ফসল: {crop} | জমি: {area} শতাংশ", size=11, color=TEXT_MUTED),
                         ft.Row([stat_card("বর্তমান আর্দ্রতা", current_m, "%", "সেন্সর মান", color), stat_card("আদর্শ আর্দ্রতা", target_m, "%", "ফসলের মান", "#0284C7"), stat_card("প্রয়োজনীয় পানি", liters, "লিটার", f"{area} শতাংশে", "#0369A1")], spacing=6),
                         ft.Text(advice, size=12, color="#0F172A"),
+                        ft.Text("মূল কোডের আনুমানিক সেচ হিসাব; বাস্তব মাটি ও ফসলের অবস্থা যাচাই করুন। " + source_label(), size=11, color=TEXT_MUTED),
                     ],
                     spacing=8,
                 ),
@@ -1035,7 +1079,8 @@ async def main(flet_page: ft.Page):
             ft.Container(
                 content=ft.Column(
                     [
-                        ft.Text("🗺️ জমির GPS হিটম্যাপ জোন", size=14, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
+                        ft.Text("GPS হিটম্যাপ জোন", size=16, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
+                        ft.Text("প্রথম ৩টি জোন পুরোনো নমুনা; আপনার GPS স্থানাঙ্ক লিখে বাস্তব রিডিং যোগ করুন।", size=11, color=TEXT_MUTED),
                         zone_in,
                         ft.Row([lat_in, lon_in], spacing=8),
                         ft.Button("+ বর্তমান সেন্সর ডেটা দিয়ে জোন যুক্ত করুন", on_click=add_gps_zone, bgcolor=PRIMARY_ACCENT, color="white", height=40),
@@ -1051,27 +1096,35 @@ async def main(flet_page: ft.Page):
             *zone_cards,
         ]
 
-    def export_csv_report(e):
+    async def export_csv_report(e):
         crop = crop_dropdown.value if crop_dropdown.value in CROP_STANDARDS else default_crop
         area = max(0.1, parse_num(land_area.value, 10.0))
         shotok_yield_txt, _ = yield_str_to_shotok_text(CROP_STANDARDS[crop]["yield"])
         filename = f"matir_doctor_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
         try:
-            with open(filename, "w", newline="", encoding="utf-8-sig") as f:
-                writer = csv.writer(f)
-                writer.writerow(["ফসল", "জমি (শতাংশ)", "pH", "আর্দ্রতা (%)", "EC (µS)", "N", "P", "K", "গড় ফলন (প্রতি শতাংশ)"])
-                writer.writerow([crop, area, parse_num(ph_in.value, 7.0), parse_num(m_in.value, 15.0), parse_num(ec_in.value, 320.0), parse_num(n_in.value, 20.0), parse_num(p_in.value, 10.0), parse_num(k_in.value, 45.0), shotok_yield_txt])
-            export_msg.value = f"✅ রিপোর্ট সংরক্ষিত হয়েছে: {filename}"
-        except Exception as ex:
-            export_msg.value = f"⚠️ এক্সপোর্ট ব্যর্থ: {ex}"
-        export_msg.update()
+            report = io.StringIO(newline="")
+            writer = csv.writer(report)
+            writer.writerow(["ফসল", "জমি (শতাংশ)", "pH", "আর্দ্রতা (%)", "EC (µS/cm)", "N", "P", "K", "গড় ফলন (প্রতি শতাংশ)", "তাপমাত্রা (°C)", "ডেটার উৎস"])
+            writer.writerow([crop, area, parse_num(ph_in.value, 7.0), parse_num(m_in.value, 15.0), parse_num(ec_in.value, 320.0), parse_num(n_in.value, 20.0), parse_num(p_in.value, 10.0), parse_num(k_in.value, 45.0), shotok_yield_txt, t_in.value, source_mode["name"]])
+            output = await file_picker.save_file(file_name=filename, src_bytes=report.getvalue().encode("utf-8-sig"))
+            export_msg.value = "রিপোর্ট সংরক্ষণের জন্য পাঠানো হয়েছে।" if output or page.web else "সংরক্ষণ বাতিল।"
+        except Exception:
+            export_msg.value = "এক্সপোর্ট ব্যর্থ। ফাইল সংরক্ষণের অনুমতি পরীক্ষা করুন।"
+        page.update()
 
     def build_yield_view():
         crop = crop_dropdown.value if crop_dropdown.value in CROP_STANDARDS else default_crop
         std = CROP_STANDARDS[crop]
         area = max(0.1, parse_num(land_area.value, 10.0))
         ton_per_ha = parse_num(std["yield"].split()[0], 0.0)
-        est_kg = round((ton_per_ha * 1000.0 / HECTARE_TO_SHOTOK) * area, 1) if ton_per_ha > 0 else 0.0
+        est_kg = 0.0
+        est_unit = ""
+        if ton_per_ha > 0 and "টন/হেক্টর" in std["yield"]:
+            est_kg = round(ton_per_ha * 1000 / HECTARE_TO_SHOTOK * area, 1)
+            est_unit = "কেজি"
+        elif ton_per_ha > 0 and "টি/হেক্টর" in std["yield"]:
+            est_kg = round(ton_per_ha / HECTARE_TO_SHOTOK * area, 1)
+            est_unit = "টি"
         shotok_yield_txt, _ = yield_str_to_shotok_text(std["yield"])
         return [
             ft.Container(
@@ -1079,7 +1132,7 @@ async def main(flet_page: ft.Page):
                     [
                         ft.Text("📈 আনুমানিক ফলন ও রিপোর্ট", size=14, weight=ft.FontWeight.BOLD, color="#1D4ED8"),
                         ft.Text(f"ফসল: {crop} ({std['cat']})", size=12, weight=ft.FontWeight.BOLD, color="#0F172A"),
-                        ft.Row([stat_card("গড় ফলন (শতাংশ)", shotok_yield_txt, "প্রতি শতাংশ", "তথ্যসূত্র", "#1D4ED8"), stat_card(f"{area} শতাংশে ফলন", f"{est_kg}" if est_kg > 0 else shotok_yield_txt, "কেজি" if est_kg > 0 else "", "আনুমানিক", "#15803D")], spacing=6),
+                        ft.Row([stat_card("গড় ফলন (শতাংশ)", shotok_yield_txt, "প্রতি শতাংশ", "তথ্যসূত্র", "#1D4ED8"), stat_card(f"{area} শতাংশে ফলন", f"{est_kg}" if est_kg > 0 else shotok_yield_txt, est_unit, "আনুমানিক", "#15803D")], spacing=6),
                         ft.Button("💾 CSV রিপোর্ট সেভ করুন", on_click=export_csv_report, bgcolor=PRIMARY_DARK, color="white", height=42),
                         export_msg,
                     ],
@@ -1120,7 +1173,7 @@ async def main(flet_page: ft.Page):
             ),
             ft.Row([stat_card("আদর্শ pH", f"{std['ph'][0]}–{std['ph'][1]}", "", crop.split(" (")[0], "#0284C7"), stat_card("আদর্শ আর্দ্রতা", std["M"], "%", "মাটির মান", "#0D9488"), stat_card("গড় ফলন", shotok_yield_txt, "প্রতি শতাংশ", hectare_ref_txt or "গড়", "#15803D")], spacing=6),
             ft.Container(
-                content=ft.Text("💡 কৃষকের সুবিধার জন্য প্রতি শতাংশ জমিতে প্রয়োজনীয় পুষ্টি উপাদানের পরিমাণ (গ্রাম ও কেজি/শতাংশ) দেখানো হয়েছে।", size=10, color="#065F46"),
+                content=ft.Text("মূল কোডের আনুমানিক প্রতি শতাংশ রূপান্তর (মাটির ভর অনুমাননির্ভর); সরাসরি সার ডোজ নয়।", size=10, color="#065F46"),
                 bgcolor="#ECFDF5",
                 padding=8,
                 border_radius=8,
@@ -1129,31 +1182,119 @@ async def main(flet_page: ft.Page):
             ft.Row([stat_card("নাইট্রোজেন", n_val_txt, n_unit_txt, "আদর্শ মাত্রা", "#16A34A"), stat_card("ফসফরাস", p_val_txt, p_unit_txt, "আদর্শ মাত্রা", "#0284C7"), stat_card("পটাশিয়াম", k_val_txt, k_unit_txt, "আদর্শ মাত্রা", "#7C3AED")], spacing=6),
         ]
 
-    sub_nav_bar = ft.Container(
-        content=ft.Row(
-            [
-                ft.TextButton("« হোম", on_click=lambda _: switch_tab(0)),
-                ft.TextButton("ট্র্যাকার", on_click=lambda _: switch_tab(1)),
-                ft.TextButton("প্রেসক্রিপশন", on_click=lambda _: switch_tab(2)),
-                ft.TextButton("সেচ", on_click=lambda _: switch_tab(3)),
-                ft.TextButton("জমি মাপা", on_click=lambda _: switch_tab(4)),
-                ft.TextButton("হিটম্যাপ", on_click=lambda _: switch_tab(5)),
-                ft.TextButton("ফলন", on_click=lambda _: switch_tab(6)),
-                ft.TextButton("আদর্শ মান", on_click=lambda _: switch_tab(7)),
-            ],
-            scroll=ft.ScrollMode.AUTO,
-            spacing=0,
-        ),
-        bgcolor="#E6F7EC",
-        padding=ft.Padding.symmetric(horizontal=4, vertical=2),
-        border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_COLOR)),
-        visible=False,
+    # ================= Native fixed NavigationBar (v2.2) =================
+    # Page.navigation_bar installs the bar in the root view's bottomNavigationBar,
+    # not in a scrollable Page/Column. No legacy top tabs or custom footer remain.
+    more_specs = [
+        (4, "জমি মাপা", ft.Icons.SQUARE_FOOT),
+        (5, "হিটম্যাপ", ft.Icons.MAP),
+        (6, "ফলন ও রিপোর্ট", ft.Icons.ANALYTICS),
+        (7, "আদর্শ মান", ft.Icons.VERIFIED_USER),
+        (8, "ম্যানুয়াল ডেটা", ft.Icons.EDIT_NOTE),
+    ]
+
+    def active_nav_index():
+        return current_tab_index if current_tab_index < 4 else 4
+
+    def make_destination(label, icon, selected_icon=None):
+        return ft.NavigationBarDestination(
+            label=label,
+            icon=ft.Icon(icon, size=23, color=TEXT_MUTED),
+            selected_icon=ft.Icon(selected_icon or icon, size=24, color=PRIMARY_ACCENT),
+        )
+
+    def refresh_navigation():
+        native_nav.selected_index = active_nav_index()
+
+    def on_more_dismiss(_=None):
+        refresh_navigation()
+        page.update()
+
+    more_sheet = None
+
+    def choose_more(idx):
+        if more_sheet is not None and more_sheet.open:
+            # Close exactly this sheet even if an alert is also present.
+            more_sheet.open = False
+            more_sheet.update()
+        switch_tab(idx)
+
+    def show_more_menu():
+        nonlocal more_sheet
+        if more_sheet is not None and more_sheet.open:
+            return
+        items = [
+            ft.ListTile(
+                leading=ft.Icon(icon, color=PRIMARY_ACCENT, size=23),
+                title=ft.Text(label, size=15, color=PRIMARY_DARK,
+                              weight=ft.FontWeight.W_600),
+                trailing=ft.Icon(
+                    ft.Icons.CHECK_CIRCLE if idx == current_tab_index else ft.Icons.CHEVRON_RIGHT,
+                    color=PRIMARY_ACCENT if idx == current_tab_index else TEXT_MUTED, size=19),
+                bgcolor="#E7F2E9" if idx == current_tab_index else CARD_BG,
+                on_click=lambda _, k=idx: choose_more(k),
+            )
+            for idx, label, icon in more_specs
+        ]
+        more_sheet = ft.BottomSheet(
+            content=ft.Container(
+                content=ft.Column(
+                    [
+                        ft.Text("অন্যান্য সুবিধা", size=19, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
+                        *items,
+                    ],
+                    tight=True,
+                    spacing=3,
+                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                ),
+                padding=ft.Padding.only(left=14, right=14, top=10, bottom=18),
+                bgcolor=CARD_BG,
+            ),
+            bgcolor=CARD_BG,
+            show_drag_handle=True,
+            draggable=True,
+            dismissible=True,
+            use_safe_area=True,
+            on_dismiss=on_more_dismiss,
+        )
+        page.show_dialog(more_sheet)
+
+    def on_native_nav_change(e):
+        idx = int(e.control.selected_index)
+        if idx == 4:
+            refresh_navigation()
+            page.update()
+            show_more_menu()
+        else:
+            switch_tab(idx)
+
+    native_nav = ft.NavigationBar(
+        selected_index=0,
+        label_behavior=ft.NavigationBarLabelBehavior.ALWAYS_SHOW,
+        bgcolor=CARD_BG,
+        indicator_color="#DCEFE1",
+        elevation=8,
+        border=ft.Border.only(top=ft.BorderSide(1, BORDER_COLOR)),
+        destinations=[
+            make_destination("হোম", ft.Icons.HOME_OUTLINED, ft.Icons.HOME),
+            make_destination("ট্র্যাকার", ft.Icons.SHOW_CHART),
+            make_destination("প্রেসক্রিপশন", ft.Icons.MEDICAL_SERVICES_OUTLINED, ft.Icons.MEDICAL_SERVICES),
+            make_destination("সেচ", ft.Icons.WATER_DROP_OUTLINED, ft.Icons.WATER_DROP),
+            make_destination("আরও", ft.Icons.MORE_HORIZ),
+        ],
+        on_change=on_native_nav_change,
     )
 
     def render_tab(idx: int):
         nonlocal current_tab_index
         current_tab_index = idx
-        sub_nav_bar.visible = idx != 0
+        refresh_navigation()
+        # Tracker and data entry are read/entry-only, not prescription screens.
+        # The global voice alert and every other feature are retained.
+        alarm_banner.visible = (
+            idx not in (1, 8) and source_mode["name"] != "demo"
+            and bool(alarm_status_txt.value)
+        )
         builders = {
             0: build_home_grid,
             1: build_tracker_view,
@@ -1163,11 +1304,15 @@ async def main(flet_page: ft.Page):
             5: build_heatmap_view,
             6: build_yield_view,
             7: build_ideal_standards_view,
+            8: build_manual_input_view,
         }
         tab_content_area.controls = builders.get(idx, build_home_grid)()
         page.update()
 
     def switch_tab(idx: int):
+        if idx != 8 and source_mode["name"] == "manual" and not validate_manual():
+            render_tab(8)
+            return
         render_tab(idx)
 
     header = ft.Container(
@@ -1178,12 +1323,12 @@ async def main(flet_page: ft.Page):
                         ft.Row(
                             [
                                 ft.Container(
-                                    content=make_logo_image(size=24, radius=12, icon_size=20, icon_color="#FBBF24"),
+                                    content=make_logo_image(size=48, radius=24, icon_size=30, icon_color="#FBBF24"),
                                     bgcolor="white",
                                     padding=2,
-                                    border_radius=14,
+                                    border_radius=26,
                                 ),
-                                ft.Text("মাটির ডাক্তার", size=19, weight=ft.FontWeight.BOLD, color="white"),
+                                ft.Text("মাটির ডাক্তার · v2.2", size=18, weight=ft.FontWeight.BOLD, color="white", expand=True),
                             ],
                             spacing=6,
                         ),
@@ -1205,26 +1350,34 @@ async def main(flet_page: ft.Page):
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
         bgcolor=PRIMARY_DARK,
-        padding=ft.Padding.only(left=14, right=14, top=36, bottom=10),
+        padding=ft.Padding.only(left=16, right=16, top=16, bottom=14),
     )
 
-    page. add(
+    page.spacing = 0
+    page.theme.navigation_bar_theme = ft.NavigationBarTheme(
+        height=76,
+        label_text_style={
+            ft.ControlState.DEFAULT: ft.TextStyle(size=11, color=TEXT_MUTED),
+            ft.ControlState.SELECTED: ft.TextStyle(size=11, color=PRIMARY_ACCENT, weight=ft.FontWeight.BOLD),
+        },
+    )
+    page.navigation_bar = native_nav
+    page.add(
         header,
-        sub_nav_bar,
         ft.Container(
             content=ft.Column([alarm_banner, animated_switcher], spacing=8, expand=True),
             padding=ft.Padding.symmetric(horizontal=10, vertical=10),
-            margin=ft.Margin.all(5),
-            border_radius=14,
-            border=ft.Border.all(1.5, BORDER_COLOR),
+            margin=ft.Margin.all(0),
+            border_radius=0,
             bgcolor=BG_SURFACE,
             expand=True,
         ),
     )
-    check_soil_alarm(speak=True, force_speak=True)
-    asyncio.create_task(periodic_alarm_watcher())
+    check_soil_alarm(speak=False)
     render_tab(0)
+    asyncio.create_task(periodic_cloud())
 
 
 if __name__ == "__main__":
-    ft.run(main)
+    print("Matir Doctor v2.2 - Native Bottom Navigation:", os.path.abspath(__file__))
+    ft.run(main, assets_dir=os.path.join(APP_DIR, "assets"))
