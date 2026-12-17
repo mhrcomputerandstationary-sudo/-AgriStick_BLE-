@@ -7,7 +7,46 @@ import os
 import urllib.parse
 import flet as ft
 import math
-from cloud import fetch_latest, LIMITS
+from datetime import timezone
+from urllib.parse import urlencode
+from urllib.request import urlopen
+import base64
+import zlib
+
+# Inlined ThingSpeak module: Android does not require cloud.py.
+FIELD_MAP = {"ph": 1, "n": 2, "p": 3, "k": 4, "m": 5, "t": 6, "ec": 7}
+LIMITS = {"ph": (0, 14), "m": (0, 100), "t": (-50, 100),
+          "ec": (0, 65535), "n": (0, 65535), "p": (0, 65535), "k": (0, 65535)}
+
+def parse_feed(feed):
+    if not isinstance(feed, dict) or not feed.get("entry_id"):
+        raise ValueError("No valid ThingSpeak entry")
+    readings = {}
+    for name, field in FIELD_MAP.items():
+        raw = feed.get(f"field{field}")
+        if name == "t" and raw in (None, ""):
+            readings[name] = None  # older 6-field entry
+            continue
+        value = float(raw)
+        lo, hi = LIMITS[name]
+        if not math.isfinite(value) or not lo <= value <= hi:
+            raise ValueError(f"Invalid {name} reading")
+        readings[name] = value
+    stamp = datetime.fromisoformat(feed["created_at"].replace("Z", "+00:00"))
+    if stamp.tzinfo is None:
+        raise ValueError("Missing feed timezone")
+    age = max(0, (datetime.now(timezone.utc) - stamp).total_seconds())
+    return readings, stamp, age, str(feed["entry_id"])
+
+def fetch_latest(channel_id, read_key):
+    if not str(channel_id).isdigit():
+        raise ValueError("Channel ID must be numeric")
+    endpoint = f"https://api.thingspeak.com/channels/{channel_id}/feeds/last.json"
+    if read_key:
+        endpoint += "?" + urlencode({"api_key": read_key})
+    with urlopen(endpoint, timeout=8) as response:
+        payload = json.load(response)
+    return parse_feed(payload)
 
 try:
     fta = __import__("flet_audio")
@@ -15,11 +54,20 @@ except Exception:
     fta = None
 
 # ================= ১. ক্লাউড ও সিস্টেম কনফিগারেশন =================
-# Configuration kept in cloud_config.json (private project).
+# Prefer the existing editable cloud_config.json. For APKs that bundle
+# only main.py, retain the original channel and read-only credential here.
+_DEFAULT_CLOUD_CONFIG = {'channel_id': '3615369', 'read_key': 'RD1M3TOHPYX1CPPP'}
+
 def load_cloud_config():
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cloud_config.json")
-    with open(path, encoding="utf-8") as f:
-        config = json.load(f)
+    config = _DEFAULT_CLOUD_CONFIG.copy()
+    try:
+        with open(path, encoding="utf-8") as f:
+            loaded = json.load(f)
+        if isinstance(loaded, dict) and str(loaded.get("channel_id", "")).isdigit():
+            config = loaded
+    except (OSError, ValueError):
+        pass
     return str(config["channel_id"]), str(config.get("read_key", ""))
 
 THINGSPEAK_CHANNEL_ID, THINGSPEAK_READ_KEY = load_cloud_config()
@@ -85,6 +133,81 @@ def nutrient_mgkg_to_farmer_unit(mg_per_kg: float) -> tuple[str, str]:
 
 
 # ================= ২. আলাদা CSV ফাইল থেকে ফসলের ডেটাবেস লোড করা =================
+_EMBEDDED_CROP_DB = (
+    b"eNq1XF9TG1eWf99P0ZUnTZVsaxpJKI9AxnZiY1PAjGv2ZeoitaUOrW5tqzs2ebKzFXtdM6l98BASwizrXSLJAhSKBwK1U/BVqP0C"
+    b"+xX23nPuv27JVqsvU0lhkFr6nXvu+X/Ovf/3P1d1EjnNINwq1sOg8yeftJ1ip/WntuvDP+R58VFxpfiguFzcch2v8U/Xvd517/K6"
+    b"N4Cf+PuJdd07vO6dX/dOi9e9o+v+n+lr9Cd9uY8PW4XFIAysVbfu/KZYuV0rzt8uFauV4lypWCkVy5Xidf/o9nX/kH5inz5+57p3"
+    b"cd1/fd3bvu5/By+dZAB+dd0bMSwNdaFNfIlaKVYpMsWzK8Vyif1PESnqwBT1zXXvLIEad1OgdIW2XZyjC65R0KHxUi/gtdfA7O8Y"
+    b"s3tX1713Og33tzZCt5Hi+HyF0VCpIMdHlIyeERnn1/2X170d9gj7FAW/sthXsCdPgaY9+Enpu0wwKAzaJHLraS7RrSlJLr035pJi"
+    b"jgK/RfebLp0K5Orq51ajRXy7pokkpQB2q2xzkez9gyj4RafgU42CWnHOlkpxbCyeH6BglKSgplEwXwIKbEXByJACJgKDhAhQCo4p"
+    b"vOsTgJ/X1NNOq6eZDFDhpJv9pOWQ6DcUgC7vts22eQ7WN1fi6mjG5GPQg33xkUursEzcr6Xi2cVaick0wqLima3qe6r81iTclaBT"
+    b"D0LfSuDjnoLiz90MV0ewp7+Kj1xNpGXtmeNE1hIlR3Bes0BzZUpInzLeWMd+oSJm3bFA0C7B8XyH1ocKGAk9Z0ugg9mzgQC7wg2M"
+    b"2b6jpXsDNu1u8Dwirmctu57nRCjQbMUMDVyOzbZ+YMz6XaVOhZUw6AYZEIemCnwJlvwEQR3KVQ0UJZzZbpuJlwQ1sxp7EEXQvf07"
+    b"f7OwFoTNVtzWIOkKy0yj7PKNuIu38OS5VXhMoq4SWQwYGFOFVxrdADu34bMvwYnvU0mN65vP0EgJS6i2sVzMoidn4nvPAYN5XgxP"
+    b"TikOswwRiQL29dT+3S4Xa6AOn4K4gEc6yonwDl7FnRqJUIDFIhL6M5e0A79hTSVhlJOEbU3z30n9oPA6FUskbFCH400n4zgnGROs"
+    b"okRHY6ig2R4Li1zldnmQf5v3GTp7dp/F3YV1Fl8FKMNMlqj9pxENM75VJsP5cXbhQR5OpECXWk4Ybllp7Cq483nF3rzYR/DgDmgN"
+    b"yyhC1/+Sbucd63fNZscjPrdGsF7ArFaMJetAylEKfTWIqURzGj4ETBndywl8CECn8MYQnNkSiT33qRc8c8KEP+V4NVzoYW7msldf"
+    b"ighNQ93YIE1HIdZKYjtrZis81Vg7GXvVaVhj+POQJ7AwuWZmt0RkzPzMtowYwqBeDzxXUx3J4SpGLPmNFHvkF3hvCO9dCcs1Ynzu"
+    b"dN163KbivOh41Eg5nY7YaKHBCS3Ky/Yz+Jv68aWYwm3owlSVUWLNDAMfoYbwhQga1lpBSGPBMchKjScbptxFaXrDCg1R5DnWvSAO"
+    b"G5OWVjXTkwk2fhtUdQSu5+9a5LsStzubrq+MA4OH3A6ygAFmHvmsMM+wx6EXui1cOxWkJ+R5mg+KhLKZMd6GnT0FzEU3ipxQhwK7"
+    b"L1leMdvaN+B26FM/0U9Q5rYJ1Y/JmEqceHqRd5uH8P4pC5tcP6J2KC1PFX1xBqryN5CnH4GPq26j6XxgSSW5pKP8QnMlfv4Ij++g"
+    b"sPpkczpq3piojw4THuwBR9c6gT9hmRADlWvGy9wWzmRbGHeKue6QrjIKQh/HJDSvPv4XPPhSqCFLITZDQjXwIWlsWXddut4wqRg3"
+    b"sqNnsJfMedBgJKKh16JDtFx7DpZXrqC56RvFBifwEwxe4Y80kPboHmpwkK/YKbhhfhO7D4hnIDsvBe49iuv41DMStUYb8qSyjQF0"
+    b"P789OxTRAH38P+D3XUvWrqC88Df4HNthS2P93dDx6600KyopVrzPzQoeBTLrQBput5U2QVXz7GlH5veQJIVBlJRVCD5M/cWZcFlY"
+    b"kFuPQ9/tpP1zVeH08svqFWbU1AWHQaBX/SDKqCoTk5dhb5OB+YOg5YVkw/3I1gyMY2T+PgbFC20S0nynlfDrWDaF0M1AD4Zin77R"
+    b"Qdc6NHOutxL7hYVygTfMjcd1/LWOt0w8skFCS+JqBXruJgzzHYz4RxjBSdwnhAUVY6iSu2XbTDqxVrKPtXDF3chpT9hTxeOqmRTh"
+    b"nu7rkF/EkWM9dMhTbZFYwavJULxnGIprcHpQzmH1DAB31DAD0Gylri5gNdOYuJ+2seM/F723X1Owy3E3ou7Kuhc6jq8XE0V7I3v9"
+    b"+4N27mdYMC+RJrhNolZMUti21oS0zTYYHzzVfWWKgvs05Km3FAlCxsoV3uErcxL6+dV3l9XVmGPGjf8esk3xemGdhAErDTUagdZh"
+    b"5IbZPMMdiiIvb3gCKPUM6i8s+55CCemKpYSk3bEYVROoKVfM8sG36CPk4n/nOZ0WNSbWXeoArT+StlagQoduXhkb8WauBnvPZZhi"
+    b"jTzGhmiIoRom3ufw24ClgAk7WvgsjNvdyK1v0u1eDkIqeUR1fColPmNg10yrNzyt2BW+g7VCWNWRuD5FBkm3FolP/1MqVwNd/5R3"
+    b"M9+byBvPMIbIAPUmZTtAr5AO2SLpymCtJEu++SsrvMT7EjKbh04UxXUnkblpbsogzdgVQw0DHB2wkjUzLMDusTqz6ztdZ0JpUAaR"
+    b"VTN9OodHtpMtqDOr8M9xvU7BXbrfa/8SExGNg5zbqYLAwEivziAXYbUdVLARfHAIFCF1+7Im/Q7cTYsGu21Gjy37ccK8ZDT2hzwk"
+    b"6n+j5mms/33xVxS3S1GepQ7vv1mE5jcD1XNEUzZfknnY4cxwF5hSCbAdNKBABPUn7S5p0oBwMqxK/4Yzwx4C509lu4bldORrzx2D"
+    b"QkNWkVBHM0OdatL8jarZCdiHFDAk1jTOTp8emrSRYgxExvdquQvtkNqOCStOM/dwZuQLmTPD5h7Dnz/qi75PQneD+qpmYuGgUVUB"
+    b"b+dl+A7oi1zyMfy5I7HvBXTZG62gObbyMovPNJ6/n3nl0l/8J0/hCl+Q+ubTMHa1Fi9mMzO1/8ZlCqt6zP8+dCNqntLxxXxJcnD2"
+    b"r9/Vmrusp3qL8sJKojJzTG7NWWPoENJr+/d+ZnQcJUTZxSbR6xT4YtDeIK6VaeUzbyA4ed0A7uAgAliiD7h6Htq+z2MBz0WpjQeV"
+    b"GGSskY3QHYeDVG2myGLC3gq3AgopEZdaNFYlEjI5xFSrScjZxSkZxiBrh8INQgW840yJZIZ5loq4apoEwO7F5CsilN7WcoPMSX4a"
+    b"5mcpoxMB11tUVNOoNVGUytwTmmDeBwKFBmgrNDoinY5HA6MyC8940I8cLGcN+tMge5ohuBQF/X2UmivM9lN0YDbwwHlmTaIIzEKN"
+    b"N2pyie8BAGHyt8dLN23HC7SGGyZ6onqZC+WIuyzeL7mCWGuT46Sql0p0ZteMd8JBo5kZ4MjQKUtvSDPwrbtjnqMMmpE9r0kjjrhb"
+    b"TA/sPQ4J68/QZIp4EZmUO+f2xxDIciNDXW6D+n6f46mZmDGcYR4cZOMe2lJMYY7AYzwgza+pw3DaKCgVrSVTLc3QKpmsIMJXQf7P"
+    b"1qkGEw94FjNG0UrAxGmMGOU4R3mk9oQZojuolmiNTmWvmorVAtNH60HM5me+iL+MNxwtacapJJU0H+ZUmzc64uLC7xmeBlPj6xQw"
+    b"swuUtDcwSoGLLCwF9cCP5UCkkKga/PwEkyEK2MP/Ee9qAt4nE110/6VwWSc4MeJEjmc9iiPKyIXQqRP2uxZKgukVcxuzx+5iAKmw"
+    b"Qrz2Fk0P2L9qaTicWDXJu77HvJqXrAqfUTvKQXCjampKza7mjSPFmQAWz+2JmZdFj4bEGzA0RoWQtGNf8Q0XVlHpVi+3RvJM+pT5"
+    b"iOfWAjoiOW8uZD2/tXmVnMC4T/OJFS9ua2sBM42F7pyCjinqkMcXhc/9BvWu1mPP/crRcECVNJ7ltZwj4YlwLmEtovFuygGpNeW2"
+    b"mK9QunnZ9Ezo8SGfTsICOt8uEfaOmaY8nlYdTxlx+8w+pOZ20STTXNynuqDslfTydi0ve8+h0czBWGjfCRqu55GkUSyB8c+t0Kfw"
+    b"zjYOScY0Juo61j2a4jti5FWz8NnbEBNyMzS3T4KAbxObXSOOpxkOocTCcOQSyJ4GJivbCbmosP4RQ7INTNSByE0OhLlYJ20WoTSU"
+    b"ucUDBGxZ1bxWiVfvRLh3pAZqqZ6F5BnYw0Q0pM395VrYK4hf0bqDHHSTneqaWQHtZCzw2RfnvFZJeyOOCJj1Ei4HyqRYS8vJwKFW"
+    b"RTvTI+UV0u26E0PlWeNJLELyVuIej95Ye4nlP3oaK/MhmoA89t1ETiDnRm8MFmOBCyExQx5l9l9YHyBpnbScsBOHrjWNuOkFrmnE"
+    b"YSImS33beqd7InFrLNdIkVVj1RNtQuPQmGcnImYbwACR59YncSFzjDENTm8TXVrCk7JylejTLLVcz02nqFr80Tem4UiMqb9Tp2eS"
+    b"lCwGzZiGktNI6RkLxUAkYilecK87obink/mINDUiK9KAVMFLljMdYZ1G4Svhi+/xKT0BNC8y7Ozjq9OwLvAwCEWEAai2EzJpnAw4"
+    b"uAlp7ItemhgSoLlRSAPHhj6CrQ7F1TKdM8ogfldiCORAnjtN0xGz1qneKMYebVk7ImlGhnbymKK1XV/0xiqqNwYnq/pTjwFmU3qZ"
+    b"3EhYyG8sAKcS/8htOlqoZzNTp51G7E89p5fBAr+GGiQNJe46ftyk9mZTweEO63BHpnB/EZELhfNV4DdpaYeGng9zVJ4BHSB7yZYc"
+    b"YaqkWtHZjm9Pg+2Jc2UvtXOX7FCM6/skUUDiyDwdMvem/y40aBcPrlG0tgrfq4lGtzl7sU92mnISIL3iHIpufyvqZJUx9FBeEAF1"
+    b"FDWSJoZV1LjOjcQDGDT19DPpukwtu36UnBNLjDaYm2Qs/PF7Kna0oi+MVlCZYqlat5scy6tIu5gpAXgnp0ZZYn3Ap7WYw6V07BU5"
+    b"kWJESTxN4f3I1epzthghl2byyAz2SJXNdBpu4X0MC6ufW8ukG4e3ahoNUAWl7Jc0/GK6dLiyQl/3cuw3N/j8Ng5P2DhYbmc1X1kY"
+    b"fglDgttCr18LBaPb3VaG88aRfxKqDX09t77ZccjYFvNT2wzu2AwOi4nn+kZLPoNg4/i+aCn+FtJ2u5bVJ03F/1ZEvRcp4V6h3jfw"
+    b"k+i2LZgthGtkhn4oXhro0EvBs46CLWmwN7THySlU7KriCYorvGhDTKOu0+jv1ny6mlYW1bQb1vAEWbcwB+Z6vkZCt9sit35b1ogB"
+    b"npRtRYyhqp/IpCLJIFE95Vz5GAWG8nCAoTDLdbuk7SSvLpgl9MuIdA7RyUPX7zoOOwB41yPPx4IyTe4GpnLHajInoh6j5nDpgmM/"
+    b"eVRZjGIKYRvcBLyqJ4iDOoW1YGsjcQrKFmdxJGzfDHZXu2DgSLvlgQ0UhexUOO89YQij4CuZLuOYCo/9tHM5HHgoqpVr5Gma5UrM"
+    b"yjdjafB8FC/yQBZ/zKtR/dfy6gf0NaQbBaGQ+EmkfFy3vhWC9bM4yfcicYvGAfi1X/UIbp/de9DtEosdbkge3oAsdy7bpS/TkHvw"
+    b"kTO0cRL5ScuNHIms+jFwZmSululOlGnI25zLDPLQKjxwfJH8JNGqxSzDVtPQRtyVs0d4cOx0I5Js0YFCy1Tg2AjwFTUezHI0SVgn"
+    b"vlbcxws6cAwIrq46NF7cLg7kMLdcZrYJ6y9Y2weU6ZnN9N1if7BsMXj61HFEDdzmBUdxOsxcFV6JvTrRKq8DSzYyYKm/ZzdkNKyl"
+    b"IIpUxbWinWMuZcpbp9Ey5CVqbewzRch91/MkGclByApvY5tryolmnU+swmq8AbcOlMEoi6Z8RUtiB4bGiHdN8fTLerBB6vUgPdIy"
+    b"ry1vaGr88NDcgSWOb/4E1vhE2KYRC/o83kvSmz0l/fC/ns4mEuFsUsdHtAUBhQWquc+CoKHaPTx5xYIM248BzvVP+PIMkPKekDM5"
+    b"VLMjywekvREEyZ57Ra410+jXdHj2kYNx7FUSRYSV+JbAbKVumuRmK2PrDp05OuAEjF6mYTeIsCtouk6ies+bGWU25PKeT7gkBl3O"
+    b"5bUVFPeTDHic3z10szLUWKbhezPwJt4rMcPM0sewT8RxnxfJCyaZ1Y6pXMPa5cle2bmAtQ/YHXfGa8dr5FSvES+Weis2gE04eqTh"
+    b"Bl7cndRSkpSY7sKeyKlkq5h1K5yQMoGI7a/w1hkWzDjwyBB4V93bwMtUI8GRU+lpWFUh3Oqyk6tOO26PXf9BU6q57IMMHyPnSISj"
+    b"V7ooLrCT11T5viDdtusnwz5u7LL1E6ZtgnZMmT2wK7regqbCFAqOM4x+TRGDI+5AN9xuPe4m75URKpg2TtKATQWQ5m+b3yZbeBzW"
+    b"W25DlJ1RvfH62FJRK15iNnQh7kI8nwHzwxnkmJF9HLK7if2IeNZYcmmr5JL+ZCN+N2AB9Dkh2bf6jLQ8lyTvScH4aQ4uOWDm6kDr"
+    b"CL0QewBIFPOvkLTwm3LfotM948vGXBJ4Qb/sh+v+v/Iv45f8XHKndAc8qLJM2Hk61szDghc41h/AQKROQvJEdJhFH7PTKgO8c8j+"
+    b"7wfelrVIui6bLl2Pva6rVSFqop6duemenY4Bn+rSgpJHjqONMmIaWsaJJC0gYd+qYGbClHqzx+cM9Igo/DLWj1DwxWO43fspkW7n"
+    b"hEexPU9cm4DTqH8gXbI5Dj7LXSnZydB7oGgVf2Cz1l7babaS57/V5g9vEP9beOM7Pv2QiBcWuq1npEmznxYRJf6aoiRjaSQ7JWeg"
+    b"tHxeCYthLRKRr2jMlLBX2FmCqtToBhnxsxhj3OY3L8ER4SCKrQeBRz50D/oN6+EFWiphvl4oE3uhVZBYSWErpMmSR7TJX6WitSIf"
+    b"7TJSkFfi0AEQIoq/9wIaQYrZ44W2R1Spio/R2jPMec5iodiHh7pXwSzqBxFVPiId1wmtu0GjwS4407uBNj9/WlEdycHNbtxQy9wv"
+    b"dapWSEgUMXh2aR6EuFKStzn0bpaYPe1aV3XdgCSJxsDsev9pRN2waPfhiLp27YU8IHjEjyLJ/hcNF1rE9estoiZI8UrfOcxLmcv4"
+    b"N3Z9tfqIip3+H8saBG0="
+)
+
 def load_crops_from_csv(csv_path: str):
     categories_list = []
     standards_dict = {}
@@ -93,8 +216,21 @@ def load_crops_from_csv(csv_path: str):
     possible_paths = [csv_path, "crops_database.csv", os.path.join(APP_DIR, "assets", "crops_database.csv"), os.path.join("assets", "crops_database.csv")]
     target_file = next((p for p in possible_paths if os.path.exists(p)), None)
 
-    if target_file:
-        with open(target_file, mode="r", encoding="utf-8-sig") as f:
+    # If Android omitted the external CSV, use its byte-identical bundled copy.
+    try:
+        if target_file:
+            csv_handle = open(target_file, mode="r", encoding="utf-8-sig")
+        else:
+            csv_handle = io.StringIO(
+                zlib.decompress(base64.b64decode(_EMBEDDED_CROP_DB)).decode("utf-8-sig")
+            )
+    except OSError:
+        csv_handle = io.StringIO(
+            zlib.decompress(base64.b64decode(_EMBEDDED_CROP_DB)).decode("utf-8-sig")
+        )
+
+    if csv_handle:
+        with csv_handle as f:
             reader = csv.DictReader(f)
             for row in reader:
                 cat = (row.get("category") or "").strip()
@@ -332,7 +468,7 @@ async def main(flet_page: ft.Page):
     page.clean()
 
     # ================= মূল অ্যাপ শুরু =================
-    page.title = "মাটির ডাক্তার — Smart Soil Doctor v2.2"
+    page.title = "মাটির ডাক্তার — Smart Soil Doctor v2.2.2"
     page.theme_mode = ft.ThemeMode.LIGHT
     page.padding = 0
     page.bgcolor = BG_SURFACE
@@ -1328,7 +1464,7 @@ async def main(flet_page: ft.Page):
                                     padding=2,
                                     border_radius=26,
                                 ),
-                                ft.Text("মাটির ডাক্তার · v2.2", size=18, weight=ft.FontWeight.BOLD, color="white", expand=True),
+                                ft.Text("মাটির ডাক্তার · v2.2.2", size=18, weight=ft.FontWeight.BOLD, color="white", expand=True),
                             ],
                             spacing=6,
                         ),
@@ -1362,8 +1498,16 @@ async def main(flet_page: ft.Page):
         },
     )
     page.navigation_bar = native_nav
+    # Android edge-to-edge: keep the logo, title and sync button below
+    # the actual system status bar/notch. Do not add a second bottom inset
+    # because the native navigation bar already manages its own safe area.
+    header_safe = ft.SafeArea(content=header)
+    if hasattr(header_safe, "avoid_intrusions_bottom"):
+        header_safe.avoid_intrusions_bottom = False
+    elif hasattr(header_safe, "bottom"):
+        header_safe.bottom = False
     page.add(
-        header,
+        header_safe,
         ft.Container(
             content=ft.Column([alarm_banner, animated_switcher], spacing=8, expand=True),
             padding=ft.Padding.symmetric(horizontal=10, vertical=10),
@@ -1379,5 +1523,5 @@ async def main(flet_page: ft.Page):
 
 
 if __name__ == "__main__":
-    print("Matir Doctor v2.2 - Native Bottom Navigation:", os.path.abspath(__file__))
+    print("Matir Doctor v2.2.2 - Android safe area fix:", os.path.abspath(__file__))
     ft.run(main, assets_dir=os.path.join(APP_DIR, "assets"))
