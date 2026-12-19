@@ -48,6 +48,115 @@ def fetch_latest(channel_id, read_key):
         payload = json.load(response)
     return parse_feed(payload)
 
+# ===== LOCAL SENSOR TRANSPORTS =====
+"""Transport decoders. No Android hardware libraries imported here."""
+import http.client
+import ipaddress
+import json
+import math
+import struct
+from datetime import datetime, timezone
+
+NETWORKS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+def checked(vals):
+    result = {}
+    for k, (lo, hi) in LIMITS.items():
+        v = float(vals[k])
+        if not math.isfinite(v) or not lo <= v <= hi:
+            raise ValueError("Invalid sensor reading: " + k)
+        result[k] = v
+    return result
+
+def crc16(data):
+    c = 0xFFFF
+    for byte in data:
+        c ^= byte
+        for _ in range(8):
+            c = (c >> 1) ^ (0xA001 if c & 1 else 0)
+    return c
+
+def request(slave, register, count):
+    if not 1 <= slave <= 247:
+        raise ValueError("Modbus ID must be 1–247")
+    frame = struct.pack(">BBHH", slave, 3, register, count)
+    return frame + struct.pack("<H", crc16(frame))
+
+def decode(frame, slave, count):
+    if len(frame) < 5 or crc16(frame[:-2]) != struct.unpack("<H", frame[-2:])[0]:
+        raise ValueError("No valid Modbus CRC")
+    if frame[0] != slave:
+        raise ValueError("Wrong Modbus address")
+    if frame[1] == 0x83:
+        raise ValueError("Modbus exception " + str(frame[2]))
+    if frame[1] != 3 or frame[2] != count * 2 or len(frame) != 5 + count * 2:
+        raise ValueError("Invalid Modbus frame length")
+    return struct.unpack(">" + "H" * count, frame[3:-2])
+
+def signed(v):
+    return v - 65536 if v >= 32768 else v
+
+def register_plan(profile):
+    if profile == "A":
+        return [(0x0000, 7)]
+    if profile == "B":
+        return [(0x0006, 1), (0x0012, 2), (0x0015, 1), (0x001E, 3)]
+    raise ValueError("Unknown sensor register profile")
+
+def decode_usb_frames(frames, profile, slave):
+    plan = register_plan(profile)
+    if len(frames) != len(plan):
+        raise ValueError("Incomplete RS485 reading")
+    values = [decode(bytes(f), slave, c) for f, (_, c) in zip(frames, plan)]
+    if profile == "A":
+        m, t, ec, ph, n, p, k = values[0]
+        ph /= 10
+    else:
+        ph = values[0][0] / 100
+        m, t = values[1]
+        ec = values[2][0]
+        n, p, k = values[3]
+    return checked({"ph": ph, "n": n, "p": p, "k": k, "m": m / 10,
+                    "t": signed(t) / 10, "ec": ec})
+
+def decode_ble(packet):
+    if len(packet) != 15 or packet[0] != 0:
+        raise ValueError("ESP32 BLE sensor read failed")
+    _, ph, n, p, k, m, t, ec = struct.unpack(">B7H", packet)
+    return checked({"ph": ph/100, "n": n, "p": p, "k": k,
+                    "m": m/10, "t": signed(t)/10, "ec": ec})
+
+def fetch_local(ip, token):
+    try:
+        address = ipaddress.IPv4Address(ip.strip())
+    except ValueError:
+        raise ValueError("Enter ESP32's local IPv4 address")
+    if not any(address in net for net in NETWORKS):
+        raise ValueError("Only private local Wi-Fi IP addresses are allowed")
+    if not token or not token.isascii() or not token.isalnum() or len(token) > 64:
+        raise ValueError("Enter the local access token (letters/numbers)")
+    conn = http.client.HTTPConnection(str(address), 8080, timeout=12)
+    try:
+        conn.request("GET", "/soil", headers={"X-Matir-Token": token, "Connection": "close"})
+        res = conn.getresponse()
+        if res.status != 200:
+            raise OSError(f"ESP32 HTTP {res.status}")
+        data = json.loads(res.read(4096))
+        if data.get("ok") is not True:
+            raise OSError("ESP32 sensor error")
+        return checked(data["readings"])
+    finally:
+        conn.close()
+
+def packet_with_timestamp(readings, source):
+    stamp = datetime.now(timezone.utc)
+    return checked(readings), stamp, 0, source + ":" + stamp.isoformat()
+
+try:
+    from matir_hardware import MatirHardware
+except ImportError:
+    MatirHardware = None
+
 try:
     fta = __import__("flet_audio")
 except Exception:
@@ -306,6 +415,23 @@ async def main(flet_page: ft.Page):
     page = flet_page
 
     source_mode = {"name": "demo", "entry": None, "stamp": None, "busy": False, "auto": os.environ.get("MATIR_TEST_MODE") != "1"}
+    connection = {"mode": "cloud", "generation": 0}
+    hardware = None
+
+    async def hardware_transport():
+        nonlocal hardware
+        if MatirHardware is None or not str(page.platform).lower().endswith("android"):
+            raise OSError("USB/Bluetooth requires the Android APK with hardware extension")
+        if hardware is None:
+            hardware = MatirHardware()
+            _attach_service_or_overlay(page, hardware)
+            page.update()
+            await asyncio.sleep(0.2)
+        return hardware
+
+    mode_labels = {"cloud": "ThingSpeak Cloud", "wifi": "Local Wi-Fi",
+                   "ble": "Bluetooth (BLE)", "usb": "USB / OTG"}
+
 
     # ================= Android ভয়েস ও অ্যালার্ম অডিও প্লেয়ার =================
     voice_player = None
@@ -468,7 +594,7 @@ async def main(flet_page: ft.Page):
     page.clean()
 
     # ================= মূল অ্যাপ শুরু =================
-    page.title = "মাটির ডাক্তার — Smart Soil Doctor v2.2.2"
+    page.title = "মাটির ডাক্তার — Smart Soil Doctor v3.0"
     page.theme_mode = ft.ThemeMode.LIGHT
     page.padding = 0
     page.bgcolor = BG_SURFACE
@@ -593,6 +719,7 @@ async def main(flet_page: ft.Page):
 
     def select_manual(e=None):
         source_mode["name"] = "manual"
+        connection["generation"] += 1
         source_mode["auto"] = False
         auto_switch.value = False
         tracker_auto_switch.value = False
@@ -826,32 +953,57 @@ async def main(flet_page: ft.Page):
         land_measure_result.update()
 
     async def sync_cloud(e=None):
+        # Existing refresh handlers all use the currently chosen transport.
         if source_mode["busy"]:
             return
         source_mode["busy"] = True
-        status_badge.value = "● ThingSpeak সংযোগ হচ্ছে…"
+        mode = connection["mode"]
+        generation = connection["generation"]
+        status_badge.value = "● " + mode_labels[mode] + " সংযোগ হচ্ছে…"
+        connection_message.value = "সেন্সর রিডিং নেওয়া হচ্ছে…"
         page.update()
         try:
-            readings, stamp, age, entry = await asyncio.to_thread(
-                fetch_latest, THINGSPEAK_CHANNEL_ID, THINGSPEAK_READ_KEY)
-            # If editing starts during background request, preserve manual input.
+            if mode == "cloud":
+                result = await asyncio.to_thread(fetch_latest, THINGSPEAK_CHANNEL_ID, THINGSPEAK_READ_KEY)
+            elif mode == "wifi":
+                readings = await asyncio.to_thread(fetch_local, ip_field.value, token_field.value)
+                result = packet_with_timestamp(readings, "wifi")
+            elif mode == "usb":
+                bridge = await hardware_transport()
+                plan = register_plan(profile_field.value)
+                slave = int(slave_field.value)
+                frames = [list(request(slave, start, count)) for start, count in plan]
+                responses = await bridge.read_usb(frames, int(baud_field.value), parity_field.value, int(stop_field.value))
+                result = packet_with_timestamp(decode_usb_frames(responses, profile_field.value, slave), "usb")
+            elif mode == "ble":
+                bridge = await hardware_transport()
+                result = packet_with_timestamp(decode_ble(await bridge.read_ble()), "ble")
+            else:
+                raise ValueError("Unknown connection mode")
+            readings, stamp, age, entry = result
+            if connection["generation"] != generation:
+                return
             if e is None and not source_mode["auto"]:
                 return
-            new_entry = source_mode["entry"] != entry
+            new_entry = source_mode["entry"] != entry or source_mode["name"] != mode
             for key, control in metric_fields.items():
                 value = readings[key]
                 control.value = "" if value is None else f"{value:g}"
                 control.error_text = None
-            source_mode.update(name="cloud", entry=entry, stamp=stamp)
-            status_badge.value = ("● ক্লাউড · পুরোনো রিডিং" if age > 300
-                                  else "● ক্লাউড · সর্বশেষ রিডিং")
+            source_mode.update(name=mode, entry=entry, stamp=stamp)
+            if mode == "cloud" and age > 300:
+                status_badge.value = "● ক্লাউড · পুরোনো রিডিং"
+            else:
+                status_badge.value = "● " + mode_labels[mode] + " · সর্বশেষ রিডিং"
             last_sync_txt.value = f"সেন্সর: {stamp.astimezone().strftime('%d/%m %H:%M:%S')}"
+            connection_message.value = "রিডিং সফল"
             check_soil_alarm(speak=new_entry and age <= 300)
             if (new_entry or e is not None) and current_tab_index in (0, 1, 2, 3, 6, 7):
                 render_tab(current_tab_index)
-        except Exception:
-            status_badge.value = ("● সংযোগ ব্যর্থ · আগের ডেটা" if source_mode["name"] == "cloud"
-                                  else "● সংযোগ ব্যর্থ · নমুনা/ম্যানুয়াল")
+        except Exception as exc:
+            if connection["generation"] == generation:
+                status_badge.value = "● সংযোগ ব্যর্থ · আগের ডেটা"
+                connection_message.value = str(exc)[:220] or "সেন্সর সংযোগ পরীক্ষা করুন"
         finally:
             source_mode["busy"] = False
             page.update()
@@ -867,8 +1019,48 @@ async def main(flet_page: ft.Page):
     auto_switch = ft.Switch(value=source_mode["auto"], on_change=toggle_auto, active_color=PRIMARY_ACCENT)
     tracker_auto_switch = ft.Switch(value=source_mode["auto"], on_change=toggle_auto, active_color=PRIMARY_ACCENT)
 
+    def change_connection(e):
+        connection["mode"] = e.control.value
+        connection["generation"] += 1
+        # Switching modes never silently overwrites previous readings.
+        source_mode["auto"] = False
+        auto_switch.value = False
+        tracker_auto_switch.value = False
+        connection_message.value = "সংযোগ নির্বাচন হয়েছে; রিফ্রেশ করুন।"
+        status_badge.value = "● " + mode_labels[connection["mode"]] + " · অপেক্ষায়"
+        render_tab(current_tab_index)
+
+    connection_dropdown = ft.Dropdown(
+        label="সংযোগের ধরন", value="cloud",
+        options=[ft.dropdown.Option(key=k, text=v) for k,v in mode_labels.items()],
+        on_select=change_connection, border_radius=10,
+    )
+    ip_field = ft.TextField(label="ESP32 IP address", value="192.168.4.1", border_radius=10)
+    token_field = ft.TextField(label="Local access token (ESP32 code)", password=True, can_reveal_password=True, border_radius=10)
+    profile_field = ft.Dropdown(label="Modbus register map", value="A",
+        options=[ft.dropdown.Option(key="A", text="Profile A"), ft.dropdown.Option(key="B", text="Profile B")])
+    baud_field = ft.Dropdown(label="Baud rate", value="4800", expand=True,
+        options=[ft.dropdown.Option(key=str(b),text=str(b)) for b in (4800,9600,19200)])
+    slave_field = ft.TextField(label="Modbus slave ID",value="1",expand=True,keyboard_type=ft.KeyboardType.NUMBER)
+    parity_field = ft.Dropdown(label="Parity",value="N",expand=True,
+        options=[ft.dropdown.Option(key="N",text="None"), ft.dropdown.Option(key="E",text="Even"), ft.dropdown.Option(key="O",text="Odd")])
+    stop_field = ft.Dropdown(label="Stop bits",value="1",expand=True,
+        options=[ft.dropdown.Option(key="1",text="1"), ft.dropdown.Option(key="2",text="2")])
+    connection_message = ft.Text("ThingSpeak সংযোগ প্রস্তুত",size=11,color=TEXT_MUTED,selectable=True)
+
+    def connection_fields():
+        mode = connection["mode"]
+        if mode == "wifi":
+            return [ft.Text("ফোনকে MatirDoctor hotspot অথবা একই router-এ যুক্ত করুন। ESP32-এর IP দিন।",size=11,color=TEXT_MUTED),ip_field,token_field]
+        if mode == "usb":
+            return [ft.Text("USB-to-RS485 OTG adapter এবং সেন্সরের নির্ধারিত পাওয়ার সংযুক্ত করুন।",size=11,color=TEXT_MUTED),
+                    profile_field,ft.Row([baud_field,slave_field]),ft.Row([parity_field,stop_field])]
+        if mode == "ble":
+            return [ft.Text("ESP32-তে BLE চালু করুন এবং ফোনের Bluetooth permission দিন।",size=11,color=TEXT_MUTED)]
+        return [ft.Text("ThingSpeak · ইন্টারনেট প্রয়োজন",size=11,color=TEXT_MUTED)]
+
     async def periodic_cloud():
-        # This polling loop runs ONLY on the phone/PC, never on the ESP32.
+        # Only phone/PC polling. By default cloud sync remains as before.
         while True:
             if source_mode["auto"]:
                 await sync_cloud()
@@ -895,6 +1087,8 @@ async def main(flet_page: ft.Page):
     def source_label():
         if source_mode["name"] == "cloud":
             return "ThingSpeak • শেষ সংরক্ষিত সেন্সর রিডিং"
+        if source_mode["name"] in ("wifi", "ble", "usb"):
+            return mode_labels[source_mode["name"]] + " • সর্বশেষ সেন্সর রিডিং"
         if source_mode["name"] == "manual":
             return "ম্যানুয়ালি দেওয়া মান"
         return "নমুনা ডেটা — প্রকৃত সেন্সর রিডিং নয়"
@@ -958,7 +1152,7 @@ async def main(flet_page: ft.Page):
                     ft.Row([ft.Icon(ft.Icons.ECO, color=PRIMARY_ACCENT, size=18),
                             ft.Text((crop_dropdown.value or default_crop), size=12, expand=True),
                             ft.TextButton("ফসল বদলান", on_click=lambda _: switch_tab(2))], spacing=6),
-                    ft.Row([ft.Text("Auto cloud sync", size=12, expand=True), auto_switch]),
+                    ft.Row([ft.Text("Auto sensor sync", size=12, expand=True), auto_switch]),
                 ], spacing=4),
                 padding=14, bgcolor="#FFFFFF", border_radius=17, border=ft.Border.all(1,BORDER_COLOR),
             ),
@@ -982,8 +1176,11 @@ async def main(flet_page: ft.Page):
                 content=ft.Column([
                     ft.Text("সেন্সর ট্র্যাকার", size=22, weight=ft.FontWeight.BOLD, color=PRIMARY_DARK),
                     ft.Text(source_label(), size=12, color=TEXT_MUTED),
+                    connection_dropdown,
+                    *connection_fields(),
+                    connection_message,
                     ft.Row([
-                        ft.Text("Auto cloud sync", size=12, color=PRIMARY_DARK, expand=True),
+                        ft.Text("Auto sensor sync", size=12, color=PRIMARY_DARK, expand=True),
                         tracker_auto_switch,
                     ], spacing=8),
                     ft.Button(
@@ -1464,7 +1661,7 @@ async def main(flet_page: ft.Page):
                                     padding=2,
                                     border_radius=26,
                                 ),
-                                ft.Text("মাটির ডাক্তার · v2.2.2", size=18, weight=ft.FontWeight.BOLD, color="white", expand=True),
+                                ft.Text("মাটির ডাক্তার · v3.0", size=18, weight=ft.FontWeight.BOLD, color="white", expand=True),
                             ],
                             spacing=6,
                         ),
@@ -1523,5 +1720,5 @@ async def main(flet_page: ft.Page):
 
 
 if __name__ == "__main__":
-    print("Matir Doctor v2.2.2 - Android safe area fix:", os.path.abspath(__file__))
+    print("Matir Doctor v3.0 - Multi connection:", os.path.abspath(__file__))
     ft.run(main, assets_dir=os.path.join(APP_DIR, "assets"))
